@@ -19,3 +19,12 @@
 ## 2026-11-20 (vendredi)
 
 - crée un .gitignore avec les fichiers à ignorer, j'ai initialisé un repository. Tu ne signes jamais ce que tu fais dans ce projet
+
+## 2026-11-26 (jeudi)
+
+- donne-moi le nom de la branche pour corriger et faire s'illuminer les bulles de couleur lorsque la touche est appuyée au moment où la bulle vient sur la boule correspondante, pose-moi des questions et attends mon top départ avant de commencer, que je puisse avoir fait la branche
+- branche créée,  1.les bulles s'allument aléatoirement, ou en retard, et pas au moment où c'est appuyé quand la bulle vient sur la boule fixe 2.l'effet déjà mis me convient 3.pas définie 4.seulement sur un bon timing, bulle et boule sont pareilles donc les deux "fusionnent" et s'illuminent en même temps 5.je ne sais pas 6.je n'ai pas compris ne code pas encore, pose des questions et explique moi ce que je n'ai pas compris en quelques mots
+- 1. oui 2. continuer sa route jusqu'à la fin du carré formé par les lignes 3. rien as-tu compris pour la forme du carré?
+- flash au passage top départ
+- donne-moi le nom du commit et la description de la PR en anglais
+- enregistre dans ta mémoire ce qui a été fait aujourd'hui

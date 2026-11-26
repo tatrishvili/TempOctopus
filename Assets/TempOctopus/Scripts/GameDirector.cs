@@ -487,8 +487,8 @@ namespace TempOctopus
             float remaining = Mathf.Max(0f, (firstNoteLead + rhythmDuration) - songTime);
             centerLabel.text = Mathf.CeilToInt(remaining).ToString();
 
-            // fin de phase
-            if (nextNote >= beatmap.Count && songTime > lastHitTime + despawnAfter)
+            // fin de phase : toutes les notes émises ET toutes les bulles arrivées au bord du carré
+            if (nextNote >= beatmap.Count && active.Count == 0 && songTime > lastHitTime + despawnAfter)
             {
                 centerLabel.text = $"Manche {round}\nRouge {teamScore[0]}  -  Bleu {teamScore[1]}";
                 EnterState(State.Powers);
@@ -512,9 +512,10 @@ namespace TempOctopus
                 mr.material.color = c;
 
                 var spawn = LanePos(s, n.lane, spawnDist, -0.2f);
-                var end = LanePos(s, n.lane, hitDist + overshoot, -0.2f);
+                var hit = LanePos(s, n.lane, hitDist, -0.2f);                 // pile sur la boule, au hitTime
+                var end = LanePos(s, n.lane, hitDist + overshoot, -0.2f);     // bout de la ligne = bord du carré
                 var bubble = go.AddComponent<InkBubble>();
-                bubble.Init(this, p, n.lane, n.hitTime - travelTime, n.hitTime, spawn, end);
+                bubble.Init(this, p, n.lane, n.hitTime - travelTime, n.hitTime, spawn, hit, end);
                 active.Add(bubble);
             }
         }
@@ -531,10 +532,9 @@ namespace TempOctopus
             }
             if (best != null && bestDelta <= hitWindow)
             {
-                best.resolved = true;
+                best.resolved = true;        // marquée réussie : ne comptera pas comme ratée, pas de re-coup
                 AddScore(player, pointsPerHit);
-                FlashTarget(player, lane);   // la boule fixe s'allume (bulle même couleur que la cible)
-                Pop(best);
+                FlashTarget(player, lane);   // flash au passage : seule la boule s'allume, la bulle continue
             }
         }
 
@@ -598,12 +598,6 @@ namespace TempOctopus
         }
 
         public void Forget(InkBubble b) => active.Remove(b);
-
-        void Pop(InkBubble b)
-        {
-            active.Remove(b);
-            if (b) Destroy(b.gameObject);
-        }
 
         void AddScore(int player, int pts)
         {

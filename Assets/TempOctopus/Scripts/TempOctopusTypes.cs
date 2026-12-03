@@ -1,17 +1,19 @@
 using UnityEngine;
+using TableCocktail;
 
 namespace TempOctopus
 {
-    /// <summary>Les deux équipes du jeu.</summary>
+    /// <summary>Les deux équipes du jeu (couleur des boutons de la table).</summary>
     public enum Team { Red, Blue }
 
     /// <summary>Le côté de la table/écran où est assis un joueur.</summary>
     public enum PlayerSide { Top, Bottom, Left, Right }
 
     /// <summary>
-    /// Helpers de géométrie du plateau : direction vers le joueur, axe des lignes,
-    /// rotation de la zone (écran posé à plat) et équipe associée à chaque côté.
-    /// Équipe ROUGE = Haut + Bas (face à face). Équipe BLEUE = Gauche + Droite (face à face).
+    /// Géométrie du plateau, écran posé à plat sur la table cocktail.
+    /// Chaque joueur a un repère local : -y pointe vers lui, +x vers SA droite.
+    /// Le bouton de gauche (slot 0) correspond donc à la ligne de gauche vue depuis sa place.
+    /// Équipe ROUGE = Haut + Bas (boutons rouges). Équipe BLEUE = Gauche + Droite (boutons bleus).
     /// </summary>
     public static class Playfield
     {
@@ -22,28 +24,134 @@ namespace TempOctopus
             PlayerSide.Bottom => Vector2.down,
             PlayerSide.Right => Vector2.right,
             PlayerSide.Left => Vector2.left,
-            _ => Vector2.up
+            _ => Vector2.down
         };
 
-        /// <summary>Axe perpendiculaire le long duquel sont réparties les 3 lignes.</summary>
-        public static Vector2 Perp(PlayerSide s) =>
-            (s == PlayerSide.Top || s == PlayerSide.Bottom) ? Vector2.right : Vector2.up;
-
         /// <summary>
-        /// Rotation Z (degrés) de la zone pour qu'elle soit lisible depuis la place du joueur,
-        /// écran posé à plat sur la table : le joueur du bas lit à l'endroit (0°),
-        /// celui d'en face (haut) à l'envers (180°), les côtés à ±90°.
+        /// Rotation Z (degrés) du repère du joueur, pour qu'un élément soit lisible depuis sa place.
+        /// Identique à TableCocktail.Table.ReadingRotation : gauche -90°, droite +90°.
         /// </summary>
         public static float ZRotation(PlayerSide s) => s switch
         {
             PlayerSide.Top => 180f,
             PlayerSide.Bottom => 0f,
-            PlayerSide.Right => -90f,
-            PlayerSide.Left => 90f,
+            PlayerSide.Left => -90f,
+            PlayerSide.Right => 90f,
             _ => 0f
         };
 
         public static Team TeamOf(PlayerSide s) =>
             (s == PlayerSide.Top || s == PlayerSide.Bottom) ? Team.Red : Team.Blue;
+
+        /// <summary>Place correspondante sur la table cocktail (boutons B0..B11).</summary>
+        public static Seat SeatOf(PlayerSide s) => s switch
+        {
+            PlayerSide.Top => Seat.Top,
+            PlayerSide.Bottom => Seat.Bottom,
+            PlayerSide.Left => Seat.Left,
+            _ => Seat.Right
+        };
+
+        /// <summary>
+        /// Adversaire visé avec un bouton, vu depuis la place du joueur :
+        /// gauche = le voisin de gauche, milieu = celui d'en face, droite = le voisin de droite.
+        /// </summary>
+        public static PlayerSide TargetForSlot(PlayerSide s, int slot)
+        {
+            if (slot == 1) return Opposite(s);
+            bool left = slot == 0;
+            return s switch
+            {
+                PlayerSide.Bottom => left ? PlayerSide.Left : PlayerSide.Right,
+                PlayerSide.Top => left ? PlayerSide.Right : PlayerSide.Left,
+                PlayerSide.Left => left ? PlayerSide.Top : PlayerSide.Bottom,
+                _ => left ? PlayerSide.Bottom : PlayerSide.Top, // Right
+            };
+        }
+
+        public static PlayerSide Opposite(PlayerSide s) => s switch
+        {
+            PlayerSide.Top => PlayerSide.Bottom,
+            PlayerSide.Bottom => PlayerSide.Top,
+            PlayerSide.Left => PlayerSide.Right,
+            _ => PlayerSide.Left
+        };
+
+        /// <summary>Numéros repris de la maquette Figma.</summary>
+        public static int Number(PlayerSide s) => s switch
+        {
+            PlayerSide.Left => 1,
+            PlayerSide.Right => 2,
+            PlayerSide.Top => 3,
+            _ => 4
+        };
+
+        public static string PlayerLabel(PlayerSide s) =>
+            $"PLAYER {Number(s):00} / {(TeamOf(s) == Team.Red ? "RED" : "BLUE")}";
+
+        public static string ShortName(PlayerSide s) => $"PLAYER {Number(s):00}";
+    }
+
+    /// <summary>
+    /// Charte graphique du site tempoctopus.jeandon.fr (mêmes couleurs que la charte Canva) :
+    /// titres en Archivo Black, textes en Outfit.
+    /// </summary>
+    public static class Theme
+    {
+        public static readonly Color Encre = Hex("#1b1630");
+        public static readonly Color Prune = Hex("#2c1458");
+        public static readonly Color Violet = Hex("#8b5cf6");
+        public static readonly Color Lila = Hex("#b99cf5");
+        public static readonly Color Corail = Hex("#ff7a68");
+        public static readonly Color Or = Hex("#f5b930");
+        public static readonly Color Lagon = Hex("#1aa3c0");
+        public static readonly Color Blanc = Color.white;
+
+        public static readonly Color RedTeam = Corail;
+        public static readonly Color RedTeamLight = Hex("#ffc2b9");
+        public static readonly Color BlueTeam = Lagon;
+        public static readonly Color BlueTeamLight = Hex("#9be6f4");
+        public static readonly Color Sardine = Hex("#c9d2e3");
+
+        /// <summary>Couleur de la pieuvre et du halo central par niveau (violet, orange, rouge).</summary>
+        public static Color LevelGlow(int level) => level switch
+        {
+            2 => Hex("#f59e0b"),
+            3 => Hex("#ef4444"),
+            _ => Violet
+        };
+
+        /// <summary>Une couleur par joueur pour ses bulles et ses lignes (Canva : « chaque joueur a des bulles d'une couleur différente »).</summary>
+        public static Color PlayerColor(PlayerSide s) => s switch
+        {
+            PlayerSide.Top => Lila,
+            PlayerSide.Bottom => Or,
+            PlayerSide.Left => Hex("#4fd8c8"),
+            _ => Hex("#ff8fa3"),
+        };
+
+        public static Color TeamColor(Team t) => t == Team.Red ? RedTeam : BlueTeam;
+        public static Color TeamLight(Team t) => t == Team.Red ? RedTeamLight : BlueTeamLight;
+
+        public static Color WithAlpha(Color c, float a) { c.a = a; return c; }
+
+        public static Color Hex(string hex) =>
+            ColorUtility.TryParseHtmlString(hex, out var c) ? c : Color.magenta;
+
+        static Font title, body, bold;
+        public static Font Title => title ??= LoadFont("Fonts/ArchivoBlack-400");
+        public static Font Body => body ??= LoadFont("Fonts/Outfit-600");
+        public static Font Bold => bold ??= LoadFont("Fonts/Outfit-700");
+
+        static Font LoadFont(string path)
+        {
+            var f = Resources.Load<Font>(path);
+            if (f == null)
+            {
+                Debug.LogWarning($"[TempOctopus] Police '{path}' introuvable, police par défaut utilisée.");
+                f = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            }
+            return f;
+        }
     }
 }

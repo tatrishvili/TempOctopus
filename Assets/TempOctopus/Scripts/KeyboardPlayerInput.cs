@@ -48,5 +48,16 @@ namespace TempOctopus
             var ctrl = kb[key];
             return ctrl != null && ctrl.wasPressedThisFrame;
         }
+
+        public bool GetLane(int player, int lane)
+        {
+            if (player < 0 || player >= players.Length) return false;
+            var kb = Keyboard.current;
+            if (kb == null) return false;
+            var key = players[player].Get(lane);
+            if (key == Key.None) return false;
+            var ctrl = kb[key];
+            return ctrl != null && ctrl.isPressed;
+        }
     }
 }

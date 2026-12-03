@@ -1,5 +1,13 @@
 {
   "dependencies": {
+    "com.mmi.table-cocktail": {
+      "version": "file:com.mmi.table-cocktail",
+      "depth": 0,
+      "source": "embedded",
+      "dependencies": {
+        "com.unity.inputsystem": "1.7.0"
+      }
+    },
     "com.unity.ai.navigation": {
       "version": "2.0.16",
       "depth": 0,

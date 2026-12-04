@@ -47,7 +47,7 @@ namespace TempOctopus
             public MeshRenderer badge;
 
             // boutique / révélation
-            public TextMesh shopHeader, shopSub;
+            public TextMesh shopHeader, shopSub, shopReady;
             public Transform shopRoot, revealRoot;
             public readonly MeshRenderer[] card = new MeshRenderer[3];
             public readonly TextMesh[] cardCost = new TextMesh[3];
@@ -232,7 +232,8 @@ namespace TempOctopus
             int team = (int)Playfield.TeamOf(Sides[player]);
             v.score.text = Thousands(playerScore[player]);
             v.teamLine.text = "TEAM " + Thousands(teamScore[team]);
-            v.combo.text = comboCount[player] + " COMBO";
+            int mult = PerfectMultiplier(player);
+            v.combo.text = comboCount[player] + " COMBO" + (mult > 1 ? $" · PARFAIT x{mult}" : "");
             v.coinsLine.text = coins[player] + " PIÈCES";
         }
 

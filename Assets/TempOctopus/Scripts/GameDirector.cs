@@ -45,12 +45,14 @@ namespace TempOctopus
         public float perfectWindow = 0.07f;
         public float despawnAfter = 1.1f;
         public int pointsPerHit = 100;
+        [Tooltip("Points d'un coup BIEN (dans hitWindow mais hors perfectWindow).")]
+        public int goodPoints = 50;
+        [Tooltip("Série de PARFAIT d'affilée : paliers (nombre de parfaits) donnant x2, x3, x4…")]
+        public int[] perfectStreakSteps = { 5, 10, 20 };
         [Tooltip("Pièces gagnées par note réussie (servent à acheter les cartes malus).")]
         public int coinsPerHit = 1;
 
         [Header("Anti-spam et bulles longues")]
-        [Tooltip("Appui jusqu'à ce temps (s) AVANT une bulle : trop tôt, la bulle est perdue (RATÉ !).")]
-        public float earlyWindow = 0.45f;
         [Tooltip("Points perdus pour un appui raté (trop tôt ou sans bulle).")]
         public int missPenalty = 20;
         [Tooltip("Bulle longue : on peut lâcher le bouton jusqu'à ce temps (s) avant la fin sans la rater.")]
@@ -80,7 +82,9 @@ namespace TempOctopus
         [Header("Cartes malus")]
         // Boutique : pas de limite de temps, on attend le choix de chaque joueur présent
         // (un joueur qui n'a appuyé sur aucun bouton pendant le niveau est considéré absent).
-        public float revealDuration = 4.5f;
+        // Révélation : pas de limite de temps non plus, chaque joueur qui a reçu un malus valide avec le bouton du milieu.
+        [Tooltip("Durée minimale de la révélation (s), même si personne n'a de malus à lire.")]
+        public float revealMinDuration = 2.5f;
         [Tooltip("Début du 1er malus reçu, en s après le début du niveau.")]
         public float malusFirstStart = 4f;
         [Tooltip("Écart entre deux malus reçus par le même joueur (s).")]
@@ -102,6 +106,7 @@ namespace TempOctopus
         readonly int[] teamScore = new int[2]; // [Red, Blue]
         readonly int[] coins = new int[4];
         readonly int[] comboCount = new int[4];
+        readonly int[] perfectStreak = new int[4]; // PARFAIT d'affilée (un BIEN ou un RATÉ la remet à 0)
         readonly bool[] playedThisRound = new bool[4]; // a appuyé sur un bouton pendant le niveau
 
         IPlayerInput activeInput;
@@ -214,7 +219,7 @@ namespace TempOctopus
                     TickShop();
                     break;
                 case State.Reveal:
-                    if (stateTimer > revealDuration) { round++; EnterState(State.RoundIntro); }
+                    TickReveal();
                     break;
                 case State.GameEnd:
                     TickGameEnd();
@@ -339,6 +344,7 @@ namespace TempOctopus
             var end = LaneWorld(v, lane, v.end, -0.2f);                   // bout de la ligne = bord de l'écran
             var bubble = mr.gameObject.AddComponent<InkBubble>();
             bubble.fake = fake;
+            bubble.burstColor = fake ? Theme.Sardine : v.light;
             float len = fake ? 0f : length;
             bubble.Init(this, p, lane, hitTime - travel, hitTime, spawn, hit, end,
                         len, len > 0f ? v.trailTex : null, bubbleSize * 0.55f);
@@ -358,19 +364,19 @@ namespace TempOctopus
 
             if (best == null || bestDelta > hitWindow)
             {
-                // Trop tôt : la prochaine vraie bulle de cette ligne arrive bientôt -> elle est perdue.
+                // Appui au mauvais moment : la prochaine vraie bulle de cette ligne (déjà partie de la pieuvre)
+                // est perdue, où qu'elle soit sur la ligne.
                 InkBubble early = null;
                 float earlyDelta = float.MaxValue;
                 foreach (var b in active)
                 {
-                    if (b == null || b.resolved || b.fake || b.player != player || b.lane != lane) continue;
+                    if (b == null || b.resolved || b.fake || !b.Launched || b.player != player || b.lane != lane) continue;
                     float ahead = b.hitTime - songTime;
-                    if (ahead > 0f && ahead <= earlyWindow && ahead < earlyDelta) { earlyDelta = ahead; early = b; }
+                    if (ahead > 0f && ahead < earlyDelta) { earlyDelta = ahead; early = b; }
                 }
                 if (early != null)
                 {
-                    early.resolved = true;
-                    early.GetComponent<Renderer>().material.color = new Color(1f, 1f, 1f, 0.3f); // bulle perdue : estompée
+                    early.Burst();   // bulle perdue : elle éclate là où elle est au moment de l'appui
                 }
                 MissPress(player, lane);  // trop tôt ou à vide : RATÉ !
                 return;
@@ -382,18 +388,44 @@ namespace TempOctopus
                 // fausse bulle touchée : -50 points, elle vire au rouge corail
                 AddPenalty(player, MalusCards.SardinePenalty);
                 best.GetComponent<Renderer>().material.color = Theme.WithAlpha(Theme.Corail, 0.95f);
+                best.burstColor = Theme.Corail;
+                best.Burst();   // éclate là où elle est, en rouge corail
                 SpawnFloater(player, lane, $"-{MalusCards.SardinePenalty}", Theme.Corail);
                 return;
             }
-            AddScore(player, pointsPerHit);
-            FlashTarget(player, lane);   // flash au passage : seule la boule s'allume, la bulle continue
+            // Tolérance : pile sur la bulle = PARFAIT, dans la fenêtre = BIEN (au-delà : RATÉ, plus haut).
+            bool perfect = bestDelta <= perfectWindow;
+            int mult = 1;
+            if (perfect)
+            {
+                perfectStreak[player]++;
+                mult = PerfectMultiplier(player);
+                AddScore(player, pointsPerHit * mult);
+            }
+            else
+            {
+                perfectStreak[player] = 0;   // un BIEN casse la série de parfaits (pas le combo)
+                AddScore(player, goodPoints);
+            }
+            FlashTarget(player, lane);
             if (best.IsHold)
             {
-                best.holding = true;     // bulle longue : il faut maintenir le bouton
+                best.holding = true;     // bulle longue : il faut maintenir le bouton (elle éclatera au bout)
                 best.holdButton = button;
-                SpawnFloater(player, lane, "TIENS !", Theme.Lila);
+                SpawnFloater(player, lane, perfect ? "PARFAIT · TIENS !" : "BIEN · TIENS !", Theme.Lila);
+                return;
             }
-            else if (bestDelta <= perfectWindow) SpawnFloater(player, lane, "PARFAIT", Theme.Or); // discret : seulement les coups parfaits
+            best.BurstOnLine();          // réussie : elle éclate sur la boule fixe
+            if (perfect) SpawnFloater(player, lane, mult > 1 ? $"PARFAIT x{mult}" : "PARFAIT", Theme.Or);
+            else SpawnFloater(player, lane, "BIEN", Theme.Lila);
+        }
+
+        /// <summary>Multiplicateur de la série de PARFAIT : x1, puis +1 à chaque palier atteint.</summary>
+        int PerfectMultiplier(int player)
+        {
+            int m = 1;
+            foreach (var step in perfectStreakSteps) if (perfectStreak[player] >= step) m++;
+            return m;
         }
 
         readonly float[] lastMissFloater = new float[12];
@@ -425,7 +457,7 @@ namespace TempOctopus
                     AddScore(b.player, pointsPerHit);
                     FlashTarget(b.player, b.lane);
                     SpawnFloater(b.player, b.lane, "TENU !", Theme.Or);
-                    b.Finish();
+                    b.Burst();   // traînée vidée sur la boule : la bulle éclate
                     continue;
                 }
                 if (!activeInput.GetLane(b.player, b.holdButton))
@@ -435,14 +467,15 @@ namespace TempOctopus
                     {
                         AddScore(b.player, pointsPerHit);
                         SpawnFloater(b.player, b.lane, "TENU !", Theme.Or);
-                        b.Finish();
+                        b.Burst();
                     }
                     else
                     {
                         // lâchée trop tôt : pas de bonus, le combo retombe
                         comboCount[b.player] = 0;
+                        perfectStreak[b.player] = 0;
                         RefreshPanel(b.player);
-                        b.GetComponent<Renderer>().material.color = new Color(1f, 1f, 1f, 0.3f);
+                        b.Burst();   // éclate là où elle est (sur la boule) au moment où on lâche
                         SpawnFloater(b.player, b.lane, "RATÉ !", Theme.Corail);
                     }
                     continue;
@@ -457,8 +490,10 @@ namespace TempOctopus
         {
             if (b == null || b.resolved) return;
             b.resolved = true;           // raté, ne rapporte rien
+            b.Burst();                   // fenêtre de frappe passée : éclate juste après la boule fixe
             if (b.fake) return;          // laisser passer une fausse bulle, c'est bien joué
             comboCount[b.player] = 0;    // le combo retombe à zéro
+            perfectStreak[b.player] = 0;
             RefreshPanel(b.player);
             LookAt(b.player);            // la pieuvre tourne les yeux vers le dernier joueur qui s'est trompé
         }
@@ -480,6 +515,7 @@ namespace TempOctopus
             playerScore[player] -= lost;
             teamScore[(int)Playfield.TeamOf(Sides[player])] -= lost;
             comboCount[player] = 0;
+            perfectStreak[player] = 0;
             RefreshPanel(player);
         }
 

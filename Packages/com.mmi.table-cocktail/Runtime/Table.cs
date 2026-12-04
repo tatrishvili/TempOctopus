@@ -115,20 +115,21 @@ namespace TableCocktail
             if (!cache.TryGetValue(device.deviceId, out var arr))
             {
                 arr = new ButtonControl[ButtonCount];
-                for (int i = 0; i < ButtonCount; i++)
-                {
-                    // Joystick HID générique : "trigger" pour le 1er bouton, puis "button2", "button3"...
-                    arr[i] = device.TryGetChildControl<ButtonControl>("button" + (i + 1));
-                    if (arr[i] == null && i == 0)
-                        arr[i] = device.TryGetChildControl<ButtonControl>("trigger");
-                }
-                // WebGL : le navigateur nomme les boutons "Button 1", "Button 2"...
+                // Boutons nommés "button2", "button3"... (joystick HID) ou "Button 1", "Button 2"... (WebGL).
                 foreach (var c in device.allControls)
                 {
-                    if (c is not ButtonControl bc) continue;
+                    if (c is not ButtonControl bc || c.synthetic || c is AnyKeyControl) continue;
                     var n = c.name.Replace(" ", "").ToLowerInvariant();
                     if (!n.StartsWith("button") || !int.TryParse(n.Substring(6), out int k)) continue;
                     if (k >= 1 && k <= ButtonCount && arr[k - 1] == null) arr[k - 1] = bc;
+                }
+                // Joystick HID générique : le 1er bouton s'appelle "trigger".
+                // En WebGL, "Trigger" est un contrôle synthétique « n'importe quel bouton » (AnyKey) :
+                // le prendre pour B0 ferait réagir le bouton gauche du joueur du bas à chaque appui sur la table.
+                if (arr[0] == null)
+                {
+                    var t = device.TryGetChildControl<ButtonControl>("trigger");
+                    if (t != null && !t.synthetic && t is not AnyKeyControl) arr[0] = t;
                 }
                 cache[device.deviceId] = arr;
             }

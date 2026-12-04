@@ -26,7 +26,25 @@ namespace TempOctopus
         public int holdButton;
 
         public bool IsHold => length > 0f;
+        /// <summary>Déjà sortie de la pieuvre (visible sur la ligne).</summary>
+        public bool Launched => director != null && T(director.SongTime) >= 0f;
         public float EndTime => hitTime + length;
+
+        /// <summary>Couleur des gouttelettes quand la bulle éclate (couleur du joueur).</summary>
+        public Color burstColor = Color.white;
+        /// <summary>En train d'éclater : déjà retirée du jeu, seule l'animation continue.</summary>
+        public bool Bursting => bursting;
+
+        const float BurstDuration = 0.22f;
+        const int DropCount = 6;
+        bool bursting;
+        float burstAt;
+        float burstT;          // t auquel la bulle a entièrement dépassé la boule -> elle éclate
+        Vector3 baseScale;
+        Color baseColor;
+        Transform[] drops;
+        Renderer[] dropRends;
+        Vector3[] dropDirs;
 
         GameDirector director;
         Renderer rend;
@@ -55,6 +73,8 @@ namespace TempOctopus
             // La bulle continue ensuite au-delà de la boule à la même vitesse jusqu'au bord du carré.
             float segHit = (hitPos - spawnPos).magnitude;
             endT = segHit > 0.0001f ? (endPos - spawnPos).magnitude / segHit : 1f;
+            // Éclate une fois la boule dépassée d'un diamètre de bulle (elle ne la recouvre plus).
+            burstT = segHit > 0.0001f ? 1f + director.bubbleSize / segHit : 1f;
             transform.position = spawnPos;
             rend = GetComponent<Renderer>();
 
@@ -71,6 +91,7 @@ namespace TempOctopus
 
         void Update()
         {
+            if (bursting) { AnimateBurst(); return; }
             float now = director.SongTime;
             // t = 0 au spawn (centre), 1 pile sur la boule (hitTime), > 1 au-delà (vers le joueur).
             float t = T(now);
@@ -98,24 +119,89 @@ namespace TempOctopus
                 }
             }
 
+            // Fenêtre de frappe passée sans appui : ratée, elle éclate juste après les boules fixes.
             if (!resolved && now > hitTime + director.HitWindow)
                 director.NotifyMissed(this);
+            if (bursting) return;
 
-            // Disparition une fois le bord du carré atteint (fin de la ligne-guide), coup réussi ou non.
+            // Sécurité (normalement la bulle a déjà éclaté au moment où elle a été jugée) :
+            // éclate une fois les boules fixes dépassées, et le bord du carré reste une limite.
             float lastT = IsHold ? T(now - length) : t;
-            if (!holding && lastT >= endT) Finish();
+            if (!holding && resolved && lastT >= burstT) Burst();
+            else if (!holding && lastT >= endT) Finish();
         }
 
-        /// <summary>Retire la bulle (et sa traînée).</summary>
+        /// <summary>Retire la bulle (et sa traînée) sans animation.</summary>
         public void Finish()
         {
             director.Forget(this);
             Destroy(gameObject);
         }
 
+        /// <summary>Coup réussi : la bulle éclate pile sur sa boule fixe (même frappée un peu tôt ou un peu tard).</summary>
+        public void BurstOnLine()
+        {
+            transform.position = hitPos;
+            Burst();
+        }
+
+        /// <summary>
+        /// Fait éclater la bulle là où elle est : elle quitte tout de suite le jeu (plus de coup possible, ne bloque pas
+        /// la fin du niveau), gonfle en s'effaçant et projette quelques gouttelettes.
+        /// </summary>
+        public void Burst()
+        {
+            if (bursting) return;
+            bursting = true;
+            holding = false;
+            resolved = true;
+            burstAt = Time.time;
+            director.Forget(this);
+            if (trail != null) trail.gameObject.SetActive(false);
+
+            baseScale = transform.localScale;
+            baseColor = rend != null ? rend.material.color : Color.white;
+            int order = rend != null ? rend.sortingOrder : 0;
+            var dropTex = Gfx.Disc(Color.white, 32);
+            float size = director.bubbleSize * 0.2f;
+            float spin = Random.Range(0f, 60f);
+            drops = new Transform[DropCount];
+            dropRends = new Renderer[DropCount];
+            dropDirs = new Vector3[DropCount];
+            for (int i = 0; i < DropCount; i++)
+            {
+                float a = (spin + i * 360f / DropCount) * Mathf.Deg2Rad;
+                dropDirs[i] = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f);
+                var q = Gfx.Quad("BurstDrop", director.transform, dropTex, Vector2.one * size, order, burstColor);
+                q.transform.position = transform.position;
+                drops[i] = q.transform;
+                dropRends[i] = q;
+            }
+            AnimateBurst();
+        }
+
+        void AnimateBurst()
+        {
+            float k = (Time.time - burstAt) / BurstDuration;
+            if (k >= 1f) { Destroy(gameObject); return; }
+            float e = 1f - (1f - k) * (1f - k);   // ease-out
+            transform.localScale = baseScale * (1f + 0.6f * e);
+            if (rend != null) rend.material.color = Theme.WithAlpha(baseColor, baseColor.a * (1f - k));
+            float reach = director.bubbleSize * (0.35f + 0.6f * e);
+            for (int i = 0; i < drops.Length; i++)
+            {
+                if (drops[i] == null) continue;
+                drops[i].position = transform.position + dropDirs[i] * reach + Vector3.back * 0.01f;
+                drops[i].localScale = Vector3.one * director.bubbleSize * 0.2f * (1f - 0.5f * k);
+                dropRends[i].material.color = Theme.WithAlpha(burstColor, 1f - k);
+            }
+        }
+
         void OnDestroy()
         {
             if (trail != null) Destroy(trail.gameObject);
+            if (drops != null)
+                foreach (var d in drops) if (d != null) Destroy(d.gameObject);
         }
     }
 }

@@ -9,8 +9,11 @@ namespace TempOctopus
     ///     Il en choisit une avec ses 3 boutons, puis choisit sa cible avec les mêmes boutons :
     ///     gauche = voisin de gauche, milieu = joueur d'en face, droite = voisin de droite.
     ///     Un seul malus par joueur visé : le plus rapide prend la cible qu'il veut, elle devient « PRIS »
-    ///     pour les autres ; quand il ne reste qu'une cible possible, elle est choisie automatiquement.
-    ///  2. Révélation : chaque joueur découvre le malus qu'il a reçu.
+    ///     pour les autres. Pour les deux derniers à envoyer un malus, la cible est attribuée
+    ///     automatiquement (sinon le dernier pourrait n'avoir plus que lui-même à viser) ;
+    ///     ils appuient quand même sur le bouton de leur carte.
+    ///  2. Révélation : chaque joueur découvre le malus qu'il a reçu et valide avec le bouton du milieu
+    ///     (pas de chrono) ; tout le monde voit qui est prêt.
     ///  3. Niveau suivant : les effets s'appliquent pendant quelques secondes.
     /// </summary>
     public partial class GameDirector
@@ -23,7 +26,15 @@ namespace TempOctopus
             public readonly MalusCard[] offer = new MalusCard[3];
             public int chosen = -1;
             public float chosenAt;   // moment où la carte a été choisie (stateTimer)
+            public int autoSlot = -1; // deux derniers : bouton de la cible attribuée automatiquement
         }
+
+        bool lastTwoAssigned;
+
+        // Révélation : qui a lu sa carte et appuyé sur le bouton du milieu
+        readonly bool[] revealReady = new bool[4];
+        float revealDoneAt = -1f;
+        const float RevealInputDelay = 1f;   // le temps de voir la carte avant de pouvoir la passer
 
         // Protections contre un malus envoyé sans le vouloir :
         //  - la boutique n'écoute pas les boutons tout de suite (on tapait encore à la fin du niveau) ;
@@ -77,6 +88,8 @@ namespace TempOctopus
             // titres courts : ceux des 4 joueurs ne doivent pas se croiser au centre
             v.shopHeader = Gfx.Label("ShopHeader", v.root, new Vector3(0f, -(near - 0.62f), -0.6f), Theme.Title, 0.28f, Theme.Blanc, Sort.Banner);
             v.shopSub = Gfx.Label("ShopSub", v.root, new Vector3(0f, -(near - 0.27f), -0.6f), Theme.Body, 0.18f, Theme.Lila, Sort.Banner);
+            // révélation : consigne + liste des joueurs prêts (2 lignes, au-dessus du titre)
+            v.shopReady = Gfx.Label("ShopReady", v.root, new Vector3(0f, -(near - 1.08f), -0.6f), Theme.Body, 0.15f, Theme.Blanc, Sort.Banner);
 
             v.shopRoot = new GameObject("Shop").transform;
             v.shopRoot.SetParent(v.root, false);
@@ -121,6 +134,7 @@ namespace TempOctopus
         {
             v.shopHeader.gameObject.SetActive(false);
             v.shopSub.gameObject.SetActive(false);
+            v.shopReady.gameObject.SetActive(false);
             v.shopRoot.gameObject.SetActive(false);
             for (int i = v.revealRoot.childCount - 1; i >= 0; i--) Destroy(v.revealRoot.GetChild(i).gameObject);
         }
@@ -130,11 +144,8 @@ namespace TempOctopus
             foreach (var v in views) if (v != null) HideShopView(v);
         }
 
-        readonly string[] headerBase = new string[4];
-
         void SetHeader(PlayerView v, string header, string sub)
         {
-            headerBase[v.index] = header;
             v.shopHeader.text = header;
             v.shopSub.text = sub;
             v.shopHeader.gameObject.SetActive(true);
@@ -145,11 +156,13 @@ namespace TempOctopus
         void StartShop()
         {
             for (int t = 0; t < 4; t++) targetTakenBy[t] = -1;
+            lastTwoAssigned = false;
             var rng = new System.Random(900 + round);
             for (int p = 0; p < 4; p++)
             {
                 var seat = seats[p];
                 seat.chosen = -1;
+                seat.autoSlot = -1;
                 // 3 cartes différentes parmi les 4, tirées au hasard
                 var pool = new List<MalusCard>(MalusCards.All);
                 for (int i = 0; i < 3; i++)
@@ -261,15 +274,14 @@ namespace TempOctopus
                     if (activeInput.GetLaneDown(p, b)) { OnShopButton(p, b); break; }
             }
 
-            // Cibles prises par les plus rapides : plus de cible -> on garde ses pièces ;
-            // une seule cible possible -> elle est choisie automatiquement.
+            // Les deux derniers à envoyer un malus : cibles attribuées automatiquement.
+            AssignLastTwo();
+
+            // Sécurité : plus aucune cible libre -> on garde ses pièces.
             for (int p = 0; p < 4; p++)
             {
-                var step = seats[p].step;
-                if (step == ShopStep.Done) continue;
-                var free = FreeSlots(p);
-                if (free.Count == 0) NoTargetLeft(p);
-                else if (step == ShopStep.Target && free.Count == 1) SendMalus(p, free[0], true);
+                if (seats[p].step == ShopStep.Done || seats[p].autoSlot >= 0) continue;
+                if (FreeSlots(p).Count == 0) NoTargetLeft(p);
             }
 
             bool allDone = true;
@@ -297,6 +309,8 @@ namespace TempOctopus
                 }
                 seat.chosen = b;
                 seat.chosenAt = stateTimer;
+                // cible déjà attribuée (deux derniers) : la carte part directement
+                if (seat.autoSlot >= 0) { SendMalus(p, seat.autoSlot, false); return; }
                 seat.step = ShopStep.Target;
                 ShowTargets(p);
             }
@@ -310,6 +324,48 @@ namespace TempOctopus
                     return;
                 }
                 SendMalus(p, b, false);
+            }
+        }
+
+        /// <summary>
+        /// Quand il ne reste que deux joueurs (ou un) à envoyer un malus, leurs cibles sont fixées ensemble,
+        /// pour que chacun ait quelqu'un à viser (sinon le dernier pourrait n'avoir plus que lui-même).
+        /// Celui qui a déjà choisi sa carte l'envoie tout de suite ; l'autre l'enverra en choisissant sa carte.
+        /// </summary>
+        void AssignLastTwo()
+        {
+            if (lastTwoAssigned) return;
+            var left = new List<int>();
+            for (int p = 0; p < 4; p++)
+                if (seats[p].step != ShopStep.Done) left.Add(p);
+            if (left.Count == 0 || left.Count > 2) return;
+            lastTwoAssigned = true;
+
+            // toutes les combinaisons de boutons (-1 = personne) : on garde celles qui servent le plus de joueurs
+            var options = new List<int>[left.Count];
+            for (int i = 0; i < left.Count; i++) { options[i] = FreeSlots(left[i]); options[i].Add(-1); }
+            var best = new List<int[]>();
+            int bestCount = -1;
+            foreach (int a in options[0])
+                foreach (int b in left.Count > 1 ? options[1] : new List<int> { -1 })
+                {
+                    if (a >= 0 && b >= 0 && Playfield.TargetForSlot(views[left[0]].side, a) == Playfield.TargetForSlot(views[left[1]].side, b)) continue;
+                    int n = (a >= 0 ? 1 : 0) + (b >= 0 ? 1 : 0);
+                    if (n > bestCount) { bestCount = n; best.Clear(); }
+                    if (n == bestCount) best.Add(new[] { a, b });
+                }
+            var pick = best[Random.Range(0, best.Count)];
+
+            for (int i = 0; i < left.Count; i++)
+            {
+                int p = left[i];
+                var seat = seats[p];
+                seat.autoSlot = pick[i];
+                if (seat.autoSlot < 0) { NoTargetLeft(p); continue; }
+                var target = Playfield.TargetForSlot(views[p].side, seat.autoSlot);
+                targetTakenBy[(int)target] = p;   // réservée : personne d'autre ne peut plus la prendre
+                if (seat.step == ShopStep.Target) SendMalus(p, seat.autoSlot, true);
+                else views[p].shopSub.text = $"TA CIBLE : <color=#{ColorUtility.ToHtmlStringRGB(Theme.PlayerColor(target))}>{Playfield.ShortName(target)}</color> · {coins[p]} PIÈCES";
             }
         }
 
@@ -335,10 +391,13 @@ namespace TempOctopus
         // --------------------------------------------------------------- révélation
         void StartReveal()
         {
+            revealDoneAt = -1f;
             for (int p = 0; p < 4; p++)
             {
                 var v = views[p];
                 var received = pending.FindAll(m => m.to == p);
+                // rien à lire (pas de malus, ou place vide) : prêt d'office
+                revealReady[p] = received.Count == 0 || !playedThisRound[p];
                 if (received.Count == 0)
                 {
                     SetHeader(v, "AUCUN MALUS", "PROFITES-EN !");
@@ -356,6 +415,53 @@ namespace TempOctopus
                     var c = Gfx.Quad($"Received_{i}", v.revealRoot, CardTexture(received[i].type), new Vector2(w, h), Sort.Card);
                     c.transform.localPosition = new Vector3(x, -(v.CardNear + h * 0.5f), -0.8f);
                 }
+            }
+            RefreshReveal();
+        }
+
+        void TickReveal()
+        {
+            bool changed = false;
+            if (stateTimer >= RevealInputDelay)
+                for (int p = 0; p < 4; p++)
+                    if (!revealReady[p] && activeInput.GetLaneDown(p, 1)) { revealReady[p] = true; changed = true; }
+            if (changed) RefreshReveal();
+
+            for (int p = 0; p < 4; p++)
+                if (!revealReady[p]) { revealDoneAt = -1f; return; }
+            if (revealDoneAt < 0f) revealDoneAt = stateTimer;
+            // tout le monde est prêt : on laisse voir « C'EST PARTI ! » un instant
+            if (stateTimer - revealDoneAt > 0.8f && stateTimer > revealMinDuration) { round++; EnterState(State.RoundIntro); }
+        }
+
+        /// <summary>Consigne (bouton du milieu) ou « prêt », et liste des joueurs prêts, pour chaque joueur présent.</summary>
+        void RefreshReveal()
+        {
+            var readyNames = new List<string>();
+            bool all = true;
+            for (int p = 0; p < 4; p++)
+            {
+                if (!revealReady[p]) all = false;
+                else if (playedThisRound[p])
+                    readyNames.Add($"<color=#{ColorUtility.ToHtmlStringRGB(Theme.PlayerColor(Sides[p]))}>{Playfield.ShortName(Sides[p])}</color>");
+            }
+            string list = readyNames.Count > 0 ? "PRÊTS : " + string.Join(" · ", readyNames) : "";
+
+            for (int p = 0; p < 4; p++)
+            {
+                var v = views[p];
+                if (!playedThisRound[p]) { v.shopReady.gameObject.SetActive(false); continue; }
+                bool hasMalus = pending.Exists(m => m.to == p);
+                string line;
+                if (!revealReady[p]) line = "<color=#f5b930>APPUIE AU MILIEU POUR CONTINUER</color>";
+                else line = all ? "C'EST PARTI !" : "ON ATTEND LES AUTRES...";
+                if (hasMalus && revealReady[p])
+                {
+                    var from = pending.FindAll(m => m.to == p).ConvertAll(m => Playfield.ShortName(Sides[m.from]));
+                    SetHeader(v, "PRÊT !", "MALUS DE " + string.Join(" · ", from));
+                }
+                v.shopReady.text = list.Length > 0 ? line + "\n" + list : line;
+                v.shopReady.gameObject.SetActive(true);
             }
         }
 

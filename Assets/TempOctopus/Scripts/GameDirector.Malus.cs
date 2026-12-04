@@ -57,7 +57,7 @@ namespace TempOctopus
         readonly int[] targetTakenBy = { -1, -1, -1, -1 };    // joueur visé -> qui lui envoie un malus (-1 = libre)
 
         /// <summary>On peut viser ce joueur : il joue (place non vide) et personne ne l'a déjà pris.</summary>
-        bool TargetFree(int target) => playedThisRound[target] && targetTakenBy[target] < 0;
+        bool TargetFree(int target) => inGame[target] && targetTakenBy[target] < 0;
 
         /// <summary>Boutons (0..2) du joueur qui visent encore une cible libre.</summary>
         List<int> FreeSlots(int p)
@@ -173,8 +173,8 @@ namespace TempOctopus
                 }
                 bool canBuy = false;
                 foreach (var c in seat.offer) if (coins[p] >= c.Cost) canBuy = true;
-                // place vide (personne n'a joué de cette place) : on ne l'attend pas
-                if (!playedThisRound[p]) { seat.step = ShopStep.Done; continue; }
+                // place hors partie (mode 2 ou 3 joueurs) : on ne l'attend pas
+                if (!inGame[p]) { seat.step = ShopStep.Done; continue; }
                 seat.step = canBuy ? ShopStep.Choose : ShopStep.Done;
                 ShowOffer(p, canBuy);
                 // seul joueur à la table : personne à viser
@@ -246,13 +246,16 @@ namespace TempOctopus
                 v.tileText[i].gameObject.SetActive(true);
                 string who = free
                     ? $"<color=#{ColorUtility.ToHtmlStringRGB(Theme.PlayerColor(target))}>{Playfield.ShortName(target)}</color>"
-                    : (playedThisRound[(int)target] ? "PRIS" : "PLACE VIDE");
+                    : (inGame[(int)target] ? "PRIS" : "PLACE VIDE");
                 v.tileText[i].text = $"{SlotWord(i)}\n{who}";
                 v.tileText[i].color = free ? Theme.Blanc : Theme.WithAlpha(Theme.Blanc, 0.45f);
-                // le numéro du bouton passe sur la tuile
-                v.cardKey[i].transform.localPosition = new Vector3((i - 1) * (CardW + 0.15f) - CardW * 0.5f + 0.12f, -(v.CardNear + 0.85f) + 0.75f - 0.12f, -0.9f);
+                PlaceKeyOnTile(v, i);
             }
         }
+
+        /// <summary>Le numéro du bouton passe dans le coin de la tuile.</summary>
+        void PlaceKeyOnTile(PlayerView v, int i) =>
+            v.cardKey[i].transform.localPosition = new Vector3((i - 1) * (CardW + 0.15f) - CardW * 0.5f + 0.12f, -(v.CardNear + 0.85f) + 0.75f - 0.12f, -0.9f);
 
         void ShowSent(int p, MalusCard card, PlayerSide target)
         {
@@ -320,7 +323,7 @@ namespace TempOctopus
                 if (!TargetFree((int)target))
                 {
                     // un autre joueur a été plus rapide (ou la place est vide) : il faut en choisir un autre
-                    SetHeader(v, playedThisRound[(int)target] ? "DÉJÀ PRIS !" : "PLACE VIDE !", "CHOISIS UN AUTRE JOUEUR");
+                    SetHeader(v, inGame[(int)target] ? "DÉJÀ PRIS !" : "PLACE VIDE !", "CHOISIS UN AUTRE JOUEUR");
                     return;
                 }
                 SendMalus(p, b, false);
@@ -397,7 +400,7 @@ namespace TempOctopus
                 var v = views[p];
                 var received = pending.FindAll(m => m.to == p);
                 // rien à lire (pas de malus, ou place vide) : prêt d'office
-                revealReady[p] = received.Count == 0 || !playedThisRound[p];
+                revealReady[p] = received.Count == 0 || !inGame[p];
                 if (received.Count == 0)
                 {
                     SetHeader(v, "AUCUN MALUS", "PROFITES-EN !");
@@ -422,6 +425,8 @@ namespace TempOctopus
         void TickReveal()
         {
             bool changed = false;
+            // Seuls ceux qui ont une carte malus à lire peuvent valider (les autres sont prêts d'office,
+            // leurs boutons ne font rien). Le jeu continue quand tous les joueurs concernés ont validé.
             if (stateTimer >= RevealInputDelay)
                 for (int p = 0; p < 4; p++)
                     if (!revealReady[p] && activeInput.GetLaneDown(p, 1)) { revealReady[p] = true; changed = true; }
@@ -434,7 +439,10 @@ namespace TempOctopus
             if (stateTimer - revealDoneAt > 0.8f && stateTimer > revealMinDuration) { round++; EnterState(State.RoundIntro); }
         }
 
-        /// <summary>Consigne (bouton du milieu) ou « prêt », et liste des joueurs prêts, pour chaque joueur présent.</summary>
+        /// <summary>
+        /// Seuls les joueurs qui ont reçu une carte malus valident (bouton du milieu) ; les autres n'ont rien à faire.
+        /// Chacun voit la consigne ou son statut, et la liste des joueurs concernés qui ont déjà validé.
+        /// </summary>
         void RefreshReveal()
         {
             var readyNames = new List<string>();
@@ -442,7 +450,8 @@ namespace TempOctopus
             for (int p = 0; p < 4; p++)
             {
                 if (!revealReady[p]) all = false;
-                else if (playedThisRound[p])
+                // liste des prêts : uniquement les joueurs concernés par une carte malus qui ont validé
+                else if (inGame[p] && pending.Exists(m => m.to == p))
                     readyNames.Add($"<color=#{ColorUtility.ToHtmlStringRGB(Theme.PlayerColor(Sides[p]))}>{Playfield.ShortName(Sides[p])}</color>");
             }
             string list = readyNames.Count > 0 ? "PRÊTS : " + string.Join(" · ", readyNames) : "";
@@ -450,11 +459,12 @@ namespace TempOctopus
             for (int p = 0; p < 4; p++)
             {
                 var v = views[p];
-                if (!playedThisRound[p]) { v.shopReady.gameObject.SetActive(false); continue; }
+                if (!inGame[p]) { v.shopReady.gameObject.SetActive(false); continue; }
                 bool hasMalus = pending.Exists(m => m.to == p);
                 string line;
                 if (!revealReady[p]) line = "<color=#f5b930>APPUIE AU MILIEU POUR CONTINUER</color>";
-                else line = all ? "C'EST PARTI !" : "ON ATTEND LES AUTRES...";
+                else if (all) line = "C'EST PARTI !";
+                else line = hasMalus ? "ON ATTEND LES AUTRES..." : "RIEN À VALIDER · ON ATTEND LES AUTRES...";
                 if (hasMalus && revealReady[p])
                 {
                     var from = pending.FindAll(m => m.to == p).ConvertAll(m => Playfield.ShortName(Sides[m.from]));

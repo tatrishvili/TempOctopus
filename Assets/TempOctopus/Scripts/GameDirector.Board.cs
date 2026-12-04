@@ -22,7 +22,6 @@ namespace TempOctopus
         {
             public PlayerSide side;
             public int index;
-            public Team team;
             public Color color, light;
             public Transform root;
             public Vector2 ext;                // demi-étendue de l'écran dans le repère du joueur
@@ -41,7 +40,7 @@ namespace TempOctopus
             public MeshRenderer ink;
 
             // HUD
-            public TextMesh score, teamLine, combo, coinsLine, bannerTitle, bannerSub;
+            public TextMesh score, combo, coinsLine, bannerTitle, bannerSub;
             public Vector3 panelPos;
             public MeshRenderer panelBg;
             public MeshRenderer badge;
@@ -136,7 +135,7 @@ namespace TempOctopus
 
         void BuildPlayer(PlayerSide s, float halfW, float halfH)
         {
-            var v = new PlayerView { side = s, index = (int)s, team = Playfield.TeamOf(s) };
+            var v = new PlayerView { side = s, index = (int)s };
             v.color = Theme.PlayerColor(s);
             v.light = Color.Lerp(v.color, Color.white, 0.3f);
             v.ext = v.SideSeat ? new Vector2(halfH, halfW) : new Vector2(halfW, halfH);
@@ -193,7 +192,7 @@ namespace TempOctopus
 
         /// <summary>
         /// Panneau de score dans le coin à la droite du joueur (maquette Figma) :
-        /// PLAYER / score / TEAM / COMBO, plus les pièces pour la boutique.
+        /// nom du personnage / score / COMBO, le personnage à droite, plus les pièces pour la boutique.
         /// </summary>
         void BuildPanel(PlayerView v)
         {
@@ -204,12 +203,22 @@ namespace TempOctopus
 
             v.panelBg = Gfx.Quad("PanelBG", root, PanelTexture(false), new Vector2(PanelHalfW * 2f, PanelHalfH * 2f), Sort.Panel);
 
+            // personnage de la place, en haut à droite du panneau (au-dessus du fond, sous les textes)
+            var art = Gfx.Load(Playfield.CharacterImage(v.side));
+            if (art != null)
+            {
+                const float box = 1.05f;
+                float aspect = art.width / (float)art.height;
+                var size = aspect >= 1f ? new Vector2(box, box / aspect) : new Vector2(box * aspect, box);
+                var portrait = Gfx.Quad("Character", root, art, size, Sort.Panel);
+                portrait.transform.localPosition = new Vector3(PanelHalfW - 0.62f, 0.18f, -0.01f);
+            }
+
             const float x = -1.38f;
             var title = Gfx.Label("Title", root, new Vector3(x, 0.56f, 0f), Theme.Body, 0.22f, v.light, Sort.PanelText, TextAnchor.MiddleLeft);
-            title.text = Playfield.PlayerLabel(v.side);
-            v.score = Gfx.Label("Score", root, new Vector3(x, 0.1f, 0f), Theme.Title, 0.6f, Theme.Blanc, Sort.PanelText, TextAnchor.MiddleLeft);
-            v.teamLine = Gfx.Label("Team", root, new Vector3(x, -0.36f, 0f), Theme.Body, 0.22f, v.light, Sort.PanelText, TextAnchor.MiddleLeft);
-            v.combo = Gfx.Label("Combo", root, new Vector3(x, -0.64f, 0f), Theme.Body, 0.18f, Theme.Lila, Sort.PanelText, TextAnchor.MiddleLeft);
+            title.text = Playfield.CharacterName(v.side);
+            v.score = Gfx.Label("Score", root, new Vector3(x, 0.08f, 0f), Theme.Title, 0.6f, Theme.Blanc, Sort.PanelText, TextAnchor.MiddleLeft);
+            v.combo = Gfx.Label("Combo", root, new Vector3(x, -0.5f, 0f), Theme.Body, 0.18f, Theme.Lila, Sort.PanelText, TextAnchor.MiddleLeft);
             v.coinsLine = Gfx.Label("Coins", root, new Vector3(-x, -0.6f, 0f), Theme.Bold, 0.24f, Theme.Or, Sort.PanelText, TextAnchor.MiddleRight);
             RefreshPanel(v.index);
         }
@@ -229,9 +238,7 @@ namespace TempOctopus
         {
             var v = views[player];
             if (v == null || v.score == null) return;
-            int team = (int)Playfield.TeamOf(Sides[player]);
             v.score.text = Thousands(playerScore[player]);
-            v.teamLine.text = "TEAM " + Thousands(teamScore[team]);
             int mult = PerfectMultiplier(player);
             v.combo.text = comboCount[player] + " COMBO" + (mult > 1 ? $" · PARFAIT x{mult}" : "");
             v.coinsLine.text = coins[player] + " PIÈCES";

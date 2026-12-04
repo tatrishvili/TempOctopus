@@ -7,13 +7,16 @@ namespace TempOctopus
 {
     /// <summary>
     /// Pilote du jeu TempOctopus.
+    /// Début : le joueur du bas choisit le mode (bouton 1 = 2 joueurs, 2 = 3 joueurs, 3 = 4 joueurs).
+    ///   2 joueurs = gauche + droite, 3 = + bas, 4 = + haut. Les places hors partie sont masquées.
+    ///   Chaque place a son personnage fixe (Playfield.CharacterName). Chacun pour soi, pas d'équipes.
     /// Partie = 3 niveaux (plus de manches). Un niveau :
     ///   intro -> rythme -> fin du niveau -> boutique des cartes malus -> révélation des malus.
     /// Les malus achetés s'appliquent pendant le niveau suivant du joueur visé (un malus au plus par joueur).
     /// Bulles : simples, accords (2 ou 3 boutons en même temps) et bulles longues (bouton à maintenir).
     /// Appuyer sans bulle à frapper (trop tôt, ou à vide) = « RATÉ ! » : combo perdu et points en moins,
     /// pour qu'on ne gagne pas en tapant sans arrêt sur les boutons.
-    /// Joueurs : 0=Haut(Rouge) 1=Bas(Rouge) 2=Gauche(Bleu) 3=Droite(Bleu).
+    /// Joueurs : 0=Haut (hippocampe) 1=Bas (poisson-clown) 2=Gauche (tortue) 3=Droite (dauphin).
     ///
     /// Fichiers :
     ///   GameDirector.cs        état de la partie, rythme, score (logique de bulles de Naomi conservée)
@@ -80,8 +83,7 @@ namespace TempOctopus
         public float flashDuration = 0.25f;
 
         [Header("Cartes malus")]
-        // Boutique : pas de limite de temps, on attend le choix de chaque joueur présent
-        // (un joueur qui n'a appuyé sur aucun bouton pendant le niveau est considéré absent).
+        // Boutique : pas de limite de temps, on attend le choix de chaque joueur de la partie.
         // Révélation : pas de limite de temps non plus, chaque joueur qui a reçu un malus valide avec le bouton du milieu.
         [Tooltip("Durée minimale de la révélation (s), même si personne n'a de malus à lire.")]
         public float revealMinDuration = 2.5f;
@@ -93,7 +95,7 @@ namespace TempOctopus
         [Range(0.3f, 0.9f)] public float courantFactor = 0.55f;
 
         // ---- état ----
-        public enum State { Boot, RoundIntro, Rhythm, RoundEnd, Shop, Reveal, GameEnd }
+        public enum State { Boot, ModeSelect, RoundIntro, Rhythm, RoundEnd, Shop, Reveal, GameEnd }
         State state = State.Boot;
         float stateTimer;
         int round = 1; // numéro du niveau en cours (1 .. levelCount) : une seule partie de rythme par niveau
@@ -103,11 +105,12 @@ namespace TempOctopus
 
         static readonly PlayerSide[] Sides = { PlayerSide.Top, PlayerSide.Bottom, PlayerSide.Left, PlayerSide.Right };
         readonly int[] playerScore = new int[4];
-        readonly int[] teamScore = new int[2]; // [Red, Blue]
         readonly int[] coins = new int[4];
         readonly int[] comboCount = new int[4];
         readonly int[] perfectStreak = new int[4]; // PARFAIT d'affilée (un BIEN ou un RATÉ la remet à 0)
-        readonly bool[] playedThisRound = new bool[4]; // a appuyé sur un bouton pendant le niveau
+        // Mode de jeu choisi au début par le joueur du bas : 2, 3 ou 4 joueurs.
+        int playerCount = 4;
+        readonly bool[] inGame = { true, true, true, true }; // place utilisée dans ce mode (index = Sides)
 
         IPlayerInput activeInput;
 
@@ -169,6 +172,10 @@ namespace TempOctopus
                 case State.Boot:
                     HideBanner(); // pas de titre : l'écran d'introduction sera ajouté par l'équipe
                     break;
+                case State.ModeSelect:
+                    HideBanner();
+                    StartModeSelect();
+                    break;
                 case State.RoundIntro:
                     ApplyLevelLook();
                     PrepareMusic();
@@ -204,7 +211,10 @@ namespace TempOctopus
             switch (state)
             {
                 case State.Boot:
-                    if (stateTimer > 0.8f) EnterState(State.RoundIntro);
+                    if (stateTimer > 0.8f) EnterState(State.ModeSelect);
+                    break;
+                case State.ModeSelect:
+                    TickModeSelect();
                     break;
                 case State.RoundIntro:
                     if (stateTimer > 2.5f) EnterState(State.Rhythm);
@@ -243,7 +253,6 @@ namespace TempOctopus
             // nettoyage
             foreach (var b in active) if (b) Destroy(b.gameObject);
             active.Clear();
-            for (int p = 0; p < 4; p++) playedThisRound[p] = false;
 
             int li = Level - 1;
             travelTime = travelTimeByLevel[Mathf.Clamp(li, 0, travelTimeByLevel.Length - 1)];
@@ -301,12 +310,12 @@ namespace TempOctopus
 
             // entrées : bouton physique -> ligne (la méduse électrique peut en échanger deux)
             for (int p = 0; p < 4; p++)
+            {
+                if (!inGame[p]) continue;   // place hors partie : ses boutons ne font rien
                 for (int b = 0; b < 3; b++)
                     if (activeInput.GetLaneDown(p, b))
-                    {
-                        playedThisRound[p] = true;
                         TryHit(p, MapButton(p, b), b);
-                    }
+            }
 
             UpdateHolds();
             UpdateMalusEffects();
@@ -321,6 +330,7 @@ namespace TempOctopus
             foreach (var s in Sides)
             {
                 int p = (int)s;
+                if (!inGame[p]) continue;   // pas de bulles sur une place hors partie
                 // Courant marin : la bulle part plus tard et va plus vite, mais arrive sur la boule au même moment.
                 float travel = travelTime * (HasMalusAt(p, MalusType.CourantMarin, n.hitTime) ? courantFactor : 1f);
                 SpawnBubble(p, n.lane, n.hitTime, travel, false, n.length);
@@ -503,7 +513,6 @@ namespace TempOctopus
         void AddScore(int player, int pts)
         {
             playerScore[player] += pts;
-            teamScore[(int)Playfield.TeamOf(Sides[player])] += pts;
             coins[player] += coinsPerHit;
             comboCount[player]++;
             RefreshPanel(player);
@@ -513,7 +522,6 @@ namespace TempOctopus
         {
             int lost = Mathf.Min(pts, playerScore[player]);
             playerScore[player] -= lost;
-            teamScore[(int)Playfield.TeamOf(Sides[player])] -= lost;
             comboCount[player] = 0;
             perfectStreak[player] = 0;
             RefreshPanel(player);
@@ -522,7 +530,8 @@ namespace TempOctopus
         // --------------------------------------------------------------- fin de partie
         void ShowFinal()
         {
-            var order = new List<int> { 0, 1, 2, 3 };
+            var order = new List<int>();
+            for (int p = 0; p < 4; p++) if (inGame[p]) order.Add(p);   // seulement les joueurs de la partie
             order.Sort((a, b) => playerScore[b].CompareTo(playerScore[a]));
             var ranks = new int[4];
             for (int i = 0; i < order.Count; i++)
@@ -534,7 +543,7 @@ namespace TempOctopus
                 : "ÉGALITÉ : " + string.Join(" · ", winners.ConvertAll(p => Playfield.ShortName(Sides[p])));
 
             // le même gagnant affiché de chaque côté de la table, puis la place de chacun
-            for (int p = 0; p < 4; p++)
+            foreach (int p in order)
             {
                 bool won = ranks[p] == 1;
                 string place = ranks[p] == 1 ? "1ER" : $"{ranks[p]}E";
@@ -543,7 +552,7 @@ namespace TempOctopus
                 SetPanelWinner(p, won);
                 RefreshPanel(p);
             }
-            Debug.Log($"[TempOctopus] Fin de partie. Scores : Haut={playerScore[0]} Bas={playerScore[1]} Gauche={playerScore[2]} Droite={playerScore[3]}");
+            Debug.Log($"[TempOctopus] Fin de partie ({playerCount} joueurs). Scores : " + string.Join(" ", order.ConvertAll(p => $"{Playfield.ShortName(Sides[p])}={playerScore[p]}")));
         }
 
         bool replayPromptShown;
@@ -556,6 +565,7 @@ namespace TempOctopus
                 replayPromptShown = true;
                 foreach (var v in views) if (v.bannerSub) v.bannerSub.text += "\nAPPUIE SUR UN BOUTON POUR REJOUER";
             }
+            // rejouer = recharger la scène : on revient au choix du mode
             for (int p = 0; p < 4; p++)
                 for (int b = 0; b < 3; b++)
                     if (activeInput.GetLaneDown(p, b))
@@ -563,6 +573,63 @@ namespace TempOctopus
                         SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
                         return;
                     }
+        }
+
+        // --------------------------------------------------------------- choix du mode
+        // Le joueur du bas choisit avec ses 3 boutons : 1 = 2 joueurs, 2 = 3 joueurs, 3 = 4 joueurs.
+        const int ModeChooser = 1;              // index du joueur du bas (Sides[1])
+        const float ModeInputDelay = 0.6f;      // ignore un appui encore en cours (ex. celui qui a relancé la partie)
+
+        static int ModeForButton(int b) => b + 2;
+
+        void StartModeSelect()
+        {
+            for (int p = 0; p < 4; p++)
+            {
+                var v = views[p];
+                v.root.gameObject.SetActive(true);
+                if (p != ModeChooser)
+                {
+                    SetHeader(v, "EN ATTENTE...", "LE JOUEUR DU BAS CHOISIT");
+                    continue;
+                }
+                SetHeader(v, "COMBIEN DE JOUEURS ?", "APPUIE SUR 1, 2 OU 3");
+                v.shopRoot.gameObject.SetActive(true);
+                for (int i = 0; i < 3; i++)
+                {
+                    v.card[i].gameObject.SetActive(false);
+                    v.cardCost[i].gameObject.SetActive(false);
+                    v.tile[i].gameObject.SetActive(true);
+                    v.tile[i].material.color = Color.white;
+                    v.tileText[i].gameObject.SetActive(true);
+                    v.tileText[i].color = Theme.Blanc;
+                    v.tileText[i].text = $"{ModeForButton(i)}\nJOUEURS";
+                    v.cardKey[i].SetActive(true);
+                    PlaceKeyOnTile(v, i);
+                }
+            }
+        }
+
+        void TickModeSelect()
+        {
+            if (stateTimer < ModeInputDelay) return;
+            for (int b = 0; b < 3; b++)
+                if (activeInput.GetLaneDown(ModeChooser, b)) { ApplyMode(ModeForButton(b)); return; }
+        }
+
+        /// <summary>Garde les places du mode, masque les autres (plateau, panneau, textes), puis lance la partie.</summary>
+        void ApplyMode(int count)
+        {
+            playerCount = count;
+            var names = new List<string>();
+            for (int p = 0; p < 4; p++)
+            {
+                inGame[p] = Playfield.InMode(Sides[p], count);
+                views[p].root.gameObject.SetActive(inGame[p]);
+                if (inGame[p]) names.Add(Playfield.ShortName(Sides[p]));
+            }
+            Debug.Log($"[TempOctopus] Mode {count} joueurs : {string.Join(", ", names)}");
+            EnterState(State.RoundIntro);
         }
 
         static string Thousands(int v) => v.ToString("#,0", System.Globalization.CultureInfo.InvariantCulture); // 12100 -> 12,100

@@ -3,7 +3,7 @@ using TableCocktail;
 
 namespace TempOctopus
 {
-    /// <summary>Les deux équipes du jeu (couleur des boutons de la table).</summary>
+    /// <summary>Couleur des boutons de la table (rouge : haut et bas, bleu : gauche et droite). Le jeu se joue chacun pour soi.</summary>
     public enum Team { Red, Blue }
 
     /// <summary>Le côté de la table/écran où est assis un joueur.</summary>
@@ -13,7 +13,7 @@ namespace TempOctopus
     /// Géométrie du plateau, écran posé à plat sur la table cocktail.
     /// Chaque joueur a un repère local : -y pointe vers lui, +x vers SA droite.
     /// Le bouton de gauche (slot 0) correspond donc à la ligne de gauche vue depuis sa place.
-    /// Équipe ROUGE = Haut + Bas (boutons rouges). Équipe BLEUE = Gauche + Droite (boutons bleus).
+    /// Boutons rouges = Haut + Bas, boutons bleus = Gauche + Droite (pas d'équipes : chacun pour soi).
     /// </summary>
     public static class Playfield
     {
@@ -77,19 +77,40 @@ namespace TempOctopus
             _ => PlayerSide.Left
         };
 
-        /// <summary>Numéros repris de la maquette Figma.</summary>
-        public static int Number(PlayerSide s) => s switch
+        /// <summary>
+        /// Personnage attaché à chaque place (il ne bouge pas), choisi selon la couleur de la place :
+        /// bas (or) = poisson-clown, gauche (turquoise) = tortue, droite (rose) = dauphin, haut (lila) = hippocampe.
+        /// </summary>
+        public static string CharacterName(PlayerSide s) => s switch
         {
-            PlayerSide.Left => 1,
-            PlayerSide.Right => 2,
-            PlayerSide.Top => 3,
-            _ => 4
+            PlayerSide.Bottom => "POISSON-CLOWN",
+            PlayerSide.Left => "TORTUE",
+            PlayerSide.Right => "DAUPHIN",
+            _ => "HIPPOCAMPE",
         };
 
-        public static string PlayerLabel(PlayerSide s) =>
-            $"PLAYER {Number(s):00} / {(TeamOf(s) == Team.Red ? "RED" : "BLUE")}";
+        /// <summary>Image du personnage dans Resources (sans extension).</summary>
+        public static string CharacterImage(PlayerSide s) => s switch
+        {
+            PlayerSide.Bottom => "Personnages/poisson-clown",
+            PlayerSide.Left => "Personnages/tortue",
+            PlayerSide.Right => "Personnages/dauphin",
+            _ => "Personnages/hippocampe",
+        };
 
-        public static string ShortName(PlayerSide s) => $"PLAYER {Number(s):00}";
+        /// <summary>Nom affiché du joueur (panneau, boutique, révélation, fin de partie) : son personnage.</summary>
+        public static string ShortName(PlayerSide s) => CharacterName(s);
+
+        /// <summary>
+        /// Places utilisées selon le mode : 2 joueurs = gauche + droite (face à face),
+        /// 3 joueurs = + bas, 4 joueurs = tout le monde.
+        /// </summary>
+        public static bool InMode(PlayerSide s, int playerCount) => s switch
+        {
+            PlayerSide.Left or PlayerSide.Right => true,
+            PlayerSide.Bottom => playerCount >= 3,
+            _ => playerCount >= 4,
+        };
     }
 
     /// <summary>

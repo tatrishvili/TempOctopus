@@ -100,17 +100,6 @@ namespace TempOctopus
 
         /// <summary>Nom affiché du joueur (panneau, boutique, révélation, fin de partie) : son personnage.</summary>
         public static string ShortName(PlayerSide s) => CharacterName(s);
-
-        /// <summary>
-        /// Places utilisées selon le mode : 2 joueurs = gauche + droite (face à face),
-        /// 3 joueurs = + bas, 4 joueurs = tout le monde.
-        /// </summary>
-        public static bool InMode(PlayerSide s, int playerCount) => s switch
-        {
-            PlayerSide.Left or PlayerSide.Right => true,
-            PlayerSide.Bottom => playerCount >= 3,
-            _ => playerCount >= 4,
-        };
     }
 
     /// <summary>

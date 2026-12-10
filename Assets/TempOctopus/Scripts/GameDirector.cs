@@ -7,8 +7,10 @@ namespace TempOctopus
 {
     /// <summary>
     /// Pilote du jeu TempOctopus.
-    /// Début : le joueur du bas choisit le mode (bouton 1 = 2 joueurs, 2 = 3 joueurs, 3 = 4 joueurs).
-    ///   2 joueurs = gauche + droite, 3 = + bas, 4 = + haut. Les places hors partie sont masquées.
+    /// Début : chacun appuie sur un bouton de sa place pour la rejoindre (n'importe quelles places, sans retour
+    ///   en arrière), puis un inscrit maintient un bouton (launchHoldTime) pour lancer, 2 joueurs minimum.
+    ///   Les places non inscrites restent grisées (« APPUYER POUR REJOINDRE ») : on peut rejoindre en retard,
+    ///   avec 0 point (tout de suite pendant l'intro / le rythme, sinon au niveau suivant).
     ///   Chaque place a son personnage fixe (Playfield.CharacterName). Chacun pour soi, pas d'équipes.
     /// Partie = 3 niveaux (plus de manches). Un niveau :
     ///   intro -> rythme -> fin du niveau -> boutique des cartes malus -> révélation des malus.
@@ -38,6 +40,10 @@ namespace TempOctopus
         [Header("Entrées")]
         [Tooltip("Boutons de la table cocktail (Table Cocktail Toolkit). Sans table, clavier : bas 1 2 3, gauche Q W E (A Z E), haut 7 8 9, droite U I O.")]
         public bool useTableInput = true;
+
+        [Header("Début de partie")]
+        [Tooltip("Temps (s) pendant lequel un joueur inscrit maintient un bouton pour lancer la partie.")]
+        public float launchHoldTime = 1.5f;
 
         [Header("Partie : 3 niveaux, sans manches")]
         public int levelCount = 3;
@@ -98,7 +104,7 @@ namespace TempOctopus
         [Range(0.3f, 0.9f)] public float courantFactor = 0.55f;
 
         // ---- état ----
-        public enum State { Boot, ModeSelect, RoundIntro, Rhythm, RoundEnd, Shop, Reveal, GameEnd }
+        public enum State { Boot, Join, RoundIntro, Rhythm, RoundEnd, Shop, Reveal, GameEnd }
         State state = State.Boot;
         float stateTimer;
         int round = 1; // numéro du niveau en cours (1 .. levelCount) : une seule partie de rythme par niveau
@@ -110,9 +116,9 @@ namespace TempOctopus
         readonly int[] playerScore = new int[4];
         readonly int[] coins = new int[4];
         readonly int[] comboCount = new int[4]; // PARFAIT d'affilée : un BIEN, un RATÉ ou une pénalité le remet à 0
-        // Mode de jeu choisi au début par le joueur du bas : 2, 3 ou 4 joueurs.
+        // Nombre de joueurs inscrits au début (2 à 4), chacun à la place où il a appuyé.
         int playerCount = 4;
-        readonly bool[] inGame = { true, true, true, true }; // place utilisée dans ce mode (index = Sides)
+        readonly bool[] inGame = { true, true, true, true }; // place utilisée dans cette partie (index = Sides)
 
         IPlayerInput activeInput;
 
@@ -160,6 +166,7 @@ namespace TempOctopus
         {
             SetupCamera();
             BuildBoard();
+            for (int p = 0; p < 4; p++) SetSeatGreyed(p, true);   // grisé dès l'ouverture, avant l'inscription
             EnterState(State.Boot);
         }
 
@@ -174,11 +181,12 @@ namespace TempOctopus
                 case State.Boot:
                     HideBanner(); // pas de titre : l'écran d'introduction sera ajouté par l'équipe
                     break;
-                case State.ModeSelect:
+                case State.Join:
                     HideBanner();
-                    StartModeSelect();
+                    StartJoin();
                     break;
                 case State.RoundIntro:
+                    StartPendingPlayers();
                     ApplyLevelLook();
                     PrepareMusic();
                     ShowBanner($"NIVEAU {Level}", LevelTagline(Level));
@@ -192,7 +200,7 @@ namespace TempOctopus
                     if (music != null) music.Stop();
                     for (int p = 0; p < 4; p++)
                         ShowBannerFor(p, round < TotalRounds ? $"FIN DU NIVEAU {Level}" : "FIN DE PARTIE",
-                            round < TotalRounds ? $"{coins[p]} PIÈCES" : "");
+                            round < TotalRounds && inGame[p] ? $"{coins[p]} PIÈCES" : "");
                     break;
                 case State.Shop:
                     HideBanner();
@@ -202,6 +210,7 @@ namespace TempOctopus
                     StartReveal();
                     break;
                 case State.GameEnd:
+                    for (int p = 0; p < 4; p++) SetJoinMessage(p, null);   // fin : plus d'inscription, un appui = rejouer
                     ShowFinal();
                     break;
             }
@@ -213,10 +222,10 @@ namespace TempOctopus
             switch (state)
             {
                 case State.Boot:
-                    if (stateTimer > 0.8f) EnterState(State.ModeSelect);
+                    if (stateTimer > 0.8f) EnterState(State.Join);
                     break;
-                case State.ModeSelect:
-                    TickModeSelect();
+                case State.Join:
+                    TickJoin();
                     break;
                 case State.RoundIntro:
                     if (stateTimer > 2.5f) EnterState(State.Rhythm);
@@ -237,6 +246,8 @@ namespace TempOctopus
                     TickGameEnd();
                     break;
             }
+            CheckLateJoins();  // après le tick : l'appui qui inscrit en retard ne compte pas comme un coup
+            UpdateJoinPrompts();
             UpdateFlashes();   // anime l'allumage des boules dans tous les états
             UpdateOctopus();
             UpdateFloaters();
@@ -570,7 +581,7 @@ namespace TempOctopus
                 replayPromptShown = true;
                 foreach (var v in views) if (v.bannerSub) v.bannerSub.text += "\nAPPUIE SUR UN BOUTON POUR REJOUER";
             }
-            // rejouer = recharger la scène : on revient au choix du mode
+            // rejouer = recharger la scène : on revient à l'inscription des joueurs
             for (int p = 0; p < 4; p++)
                 for (int b = 0; b < 3; b++)
                     if (activeInput.GetLaneDown(p, b))
@@ -580,61 +591,180 @@ namespace TempOctopus
                     }
         }
 
-        // --------------------------------------------------------------- choix du mode
-        // Le joueur du bas choisit avec ses 3 boutons : 1 = 2 joueurs, 2 = 3 joueurs, 3 = 4 joueurs.
-        const int ModeChooser = 1;              // index du joueur du bas (Sides[1])
-        const float ModeInputDelay = 0.6f;      // ignore un appui encore en cours (ex. celui qui a relancé la partie)
+        // --------------------------------------------------------------- inscription des joueurs
+        // Chacun appuie sur un bouton de SA place pour la rejoindre (n'importe quelle combinaison de places).
+        // Une fois inscrit, on ne peut plus se retirer. Un inscrit maintient un bouton pour lancer (2 joueurs minimum).
+        const int MinPlayers = 2;
+        const float JoinInputDelay = 0.6f;      // ignore un appui encore en cours (ex. celui qui a relancé la partie)
 
-        static int ModeForButton(int b) => b + 2;
+        readonly bool[] joined = new bool[4];
+        readonly int[] launchButton = { -1, -1, -1, -1 }; // bouton maintenu pour lancer (-1 = aucun)
+        readonly float[] launchHeld = new float[4];        // depuis combien de temps (s)
 
-        void StartModeSelect()
+        int JoinedCount()
         {
+            int n = 0;
+            for (int p = 0; p < 4; p++) if (joined[p]) n++;
+            return n;
+        }
+
+        void StartJoin()
+        {
+            for (int p = 0; p < 4; p++)
+            {
+                joined[p] = false;
+                inGame[p] = false;
+                launchButton[p] = -1;
+                launchHeld[p] = 0f;
+                views[p].root.gameObject.SetActive(true);
+                SetSeatGreyed(p, true);     // tout le monde commence grisé : on appuie pour rejoindre
+            }
+            RefreshJoin();
+        }
+
+        void TickJoin()
+        {
+            if (stateTimer < JoinInputDelay) return;
+            bool changed = false;
+            for (int p = 0; p < 4; p++)
+            {
+                for (int b = 0; b < 3; b++)
+                {
+                    if (!activeInput.GetLaneDown(p, b)) continue;
+                    if (!joined[p])
+                    {
+                        // l'appui qui inscrit ne compte pas pour lancer : il faudra réappuyer
+                        joined[p] = true;
+                        SetSeatGreyed(p, false);
+                        FlashTarget(p, b);
+                        SpawnFloater(p, b, "PRÊT !", Theme.Or);
+                    }
+                    else if (launchButton[p] < 0)
+                    {
+                        launchButton[p] = b;
+                        launchHeld[p] = 0f;
+                    }
+                    changed = true;
+                    break;
+                }
+
+                // bouton de lancement relâché : on repart de zéro
+                if (launchButton[p] >= 0)
+                {
+                    if (!activeInput.GetLane(p, launchButton[p])) { launchButton[p] = -1; changed = true; }
+                    else
+                    {
+                        // seul inscrit : le maintien ne compte pas encore (sinon départ immédiat à l'arrivée du 2e)
+                        launchHeld[p] = JoinedCount() >= MinPlayers ? launchHeld[p] + Time.deltaTime : 0f;
+                        views[p].flash[launchButton[p]] = flashDuration;  // la boule reste allumée pendant l'appui
+                        ApplyFlashVisual(views[p], launchButton[p], 1f);
+                        changed = true;
+                    }
+                }
+            }
+
+            if (JoinedCount() >= MinPlayers)
+                for (int p = 0; p < 4; p++)
+                    if (launchButton[p] >= 0 && launchHeld[p] >= launchHoldTime) { LaunchGame(); return; }
+
+            if (changed) RefreshJoin();
+        }
+
+        /// <summary>Consigne de chaque place : rejoindre, attendre un 2e joueur, maintenir pour lancer, lancement en cours.</summary>
+        void RefreshJoin()
+        {
+            int count = JoinedCount();
+            // lancement en cours : celui qui maintient depuis le plus longtemps
+            int launcher = -1;
+            for (int p = 0; p < 4; p++)
+                if (launchButton[p] >= 0 && (launcher < 0 || launchHeld[p] > launchHeld[launcher])) launcher = p;
+            bool launching = launcher >= 0 && count >= MinPlayers;
+            string left = launching
+                ? Mathf.Max(0f, launchHoldTime - launchHeld[launcher]).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture).Replace('.', ',')
+                : "";
+
             for (int p = 0; p < 4; p++)
             {
                 var v = views[p];
-                v.root.gameObject.SetActive(true);
-                if (p != ModeChooser)
+                if (!joined[p])
                 {
-                    SetHeader(v, "EN ATTENTE...", "LE JOUEUR DU BAS CHOISIT");
-                    continue;
+                    // place grisée : « APPUYER POUR REJOINDRE » suffit, sauf pendant le compte à rebours
+                    if (launching) SetHeader(v, $"DÉPART DANS {left} S", "APPUIE VITE POUR JOUER !");
+                    else HideHeader(v);
                 }
-                SetHeader(v, "COMBIEN DE JOUEURS ?", "APPUIE SUR 1, 2 OU 3");
-                v.shopRoot.gameObject.SetActive(true);
-                for (int i = 0; i < 3; i++)
-                {
-                    v.card[i].gameObject.SetActive(false);
-                    v.cardCost[i].gameObject.SetActive(false);
-                    v.tile[i].gameObject.SetActive(true);
-                    v.tile[i].material.color = Color.white;
-                    v.tileText[i].gameObject.SetActive(true);
-                    v.tileText[i].color = Theme.Blanc;
-                    v.tileText[i].text = $"{ModeForButton(i)}\nJOUEURS";
-                    v.cardKey[i].SetActive(true);
-                    PlaceKeyOnTile(v, i);
-                }
+                else if (launching) SetHeader(v, $"DÉPART DANS {left} S", p == launcher ? "GARDE LE BOUTON APPUYÉ" : $"{count} JOUEURS");
+                else if (count < MinPlayers) SetHeader(v, $"{Playfield.ShortName(Sides[p])} · PRÊT !", "EN ATTENTE D'UN AUTRE JOUEUR");
+                else SetHeader(v, $"{count} JOUEURS PRÊTS", "MAINTIENS UN BOUTON POUR LANCER");
             }
         }
 
-        void TickModeSelect()
+        void HideHeader(PlayerView v)
         {
-            if (stateTimer < ModeInputDelay) return;
-            for (int b = 0; b < 3; b++)
-                if (activeInput.GetLaneDown(ModeChooser, b)) { ApplyMode(ModeForButton(b)); return; }
+            v.shopHeader.gameObject.SetActive(false);
+            v.shopSub.gameObject.SetActive(false);
         }
 
-        /// <summary>Garde les places du mode, masque les autres (plateau, panneau, textes), puis lance la partie.</summary>
-        void ApplyMode(int count)
+        /// <summary>Lance la partie avec les places inscrites ; les autres restent grisées et peuvent rejoindre en retard.</summary>
+        void LaunchGame()
         {
-            playerCount = count;
+            playerCount = JoinedCount();
             var names = new List<string>();
             for (int p = 0; p < 4; p++)
             {
-                inGame[p] = Playfield.InMode(Sides[p], count);
-                views[p].root.gameObject.SetActive(inGame[p]);
+                inGame[p] = joined[p];
                 if (inGame[p]) names.Add(Playfield.ShortName(Sides[p]));
             }
-            Debug.Log($"[TempOctopus] Mode {count} joueurs : {string.Join(", ", names)}");
+            Debug.Log($"[TempOctopus] Partie à {playerCount} joueurs : {string.Join(", ", names)}");
             EnterState(State.RoundIntro);
+        }
+
+        // --------------------------------------------------------------- arrivée en retard
+        // Une place grisée peut rejoindre à tout moment de la partie, avec 0 point et 0 pièce.
+        // Intro ou rythme : elle joue tout de suite (bulles dès la note suivante).
+        // Fin de niveau, boutique, révélation : inscrite tout de suite, elle joue au niveau suivant.
+
+        bool LateJoinOpen => state is State.RoundIntro or State.Rhythm or State.RoundEnd or State.Shop or State.Reveal;
+        bool PlaysNow => state is State.RoundIntro or State.Rhythm;
+
+        /// <summary>Appelé après le tick de l'état : l'appui qui inscrit ne compte donc pas comme un coup raté.</summary>
+        void CheckLateJoins()
+        {
+            if (!LateJoinOpen) return;
+            for (int p = 0; p < 4; p++)
+            {
+                if (joined[p]) continue;
+                for (int b = 0; b < 3; b++)
+                {
+                    if (!activeInput.GetLaneDown(p, b)) continue;
+                    joined[p] = true;
+                    SetSeatGreyed(p, false);
+                    FlashTarget(p, b);
+                    if (PlaysNow)
+                    {
+                        StartPlaying(p);
+                        SpawnFloater(p, b, "C'EST PARTI !", Theme.Or);
+                    }
+                    else SetJoinMessage(p, "TU JOUES AU PROCHAIN NIVEAU");
+                    break;
+                }
+            }
+        }
+
+        void StartPlaying(int p)
+        {
+            if (inGame[p]) return;
+            inGame[p] = true;
+            playerCount++;
+            SetJoinMessage(p, null);
+            RefreshPanel(p);
+            Debug.Log($"[TempOctopus] {Playfield.ShortName(Sides[p])} rejoint la partie (niveau {Level}) : {playerCount} joueurs");
+        }
+
+        /// <summary>Début d'un niveau : ceux qui se sont inscrits pendant la boutique ou la révélation entrent en jeu.</summary>
+        void StartPendingPlayers()
+        {
+            for (int p = 0; p < 4; p++)
+                if (joined[p] && !inGame[p]) StartPlaying(p);
         }
 
         static string Thousands(int v) => v.ToString("#,0", System.Globalization.CultureInfo.InvariantCulture); // 12100 -> 12,100

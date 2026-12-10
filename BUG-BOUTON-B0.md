@@ -108,7 +108,7 @@ Le même bug touchait tout ce qui lit le bouton de gauche du joueur du bas, en v
 |---|---|
 | **Boutique** | Carte de gauche toujours choisie, d'où « TROP CHÈRE » ; un appui d'un autre joueur pouvait aussi la choisir. |
 | **Choix de la cible** | Cible « à gauche » choisie à la place de celle visée. |
-| **Rythme (niveaux)** | Appuis fantômes sur la **ligne gauche** de PLAYER 04 à chaque appui d'un autre joueur, donc des « RATÉ ! » : points perdus, combo et série de parfaits remis à zéro. |
+| **Rythme (niveaux)** | Appuis fantômes sur la **ligne gauche** de PLAYER 04 à chaque appui d'un autre joueur, donc des « RATÉ ! » : points perdus, combo remis à zéro. |
 | **Choix du mode** (branche `prototypeavecpersos`) | Le bouton 1 du joueur du bas = « 2 joueurs » : n'importe quel appui sur la table aurait lancé le mode 2 joueurs. Ce cas n'existait pas encore au moment du bug, et il est couvert par le correctif. |
 
 Ce n'était **pas** un problème de câblage de la table, ni du code de la boutique.

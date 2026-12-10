@@ -14,6 +14,9 @@ namespace TempOctopus
     ///   intro -> rythme -> fin du niveau -> boutique des cartes malus -> révélation des malus.
     /// Les malus achetés s'appliquent pendant le niveau suivant du joueur visé (un malus au plus par joueur).
     /// Bulles : simples, accords (2 ou 3 boutons en même temps) et bulles longues (bouton à maintenir).
+    /// Combo = PARFAIT d'affilée : paliers 5 / 10 / 20 -> x2 / x3 / x4 sur les 100 pts du PARFAIT.
+    ///   Un BIEN (50 pts, non multipliés), un RATÉ, une pénalité ou un hold lâché trop tôt le remet à 0.
+    ///   Une bulle longue compte dans le combo : PARFAIT à la frappe = +1, tenue jusqu'au bout = +1 de plus.
     /// Appuyer sans bulle à frapper (trop tôt, ou à vide) = « RATÉ ! » : combo perdu et points en moins,
     /// pour qu'on ne gagne pas en tapant sans arrêt sur les boutons.
     /// Joueurs : 0=Haut (hippocampe) 1=Bas (poisson-clown) 2=Gauche (tortue) 3=Droite (dauphin).
@@ -106,8 +109,7 @@ namespace TempOctopus
         static readonly PlayerSide[] Sides = { PlayerSide.Top, PlayerSide.Bottom, PlayerSide.Left, PlayerSide.Right };
         readonly int[] playerScore = new int[4];
         readonly int[] coins = new int[4];
-        readonly int[] comboCount = new int[4];
-        readonly int[] perfectStreak = new int[4]; // PARFAIT d'affilée (un BIEN ou un RATÉ la remet à 0)
+        readonly int[] comboCount = new int[4]; // PARFAIT d'affilée : un BIEN, un RATÉ ou une pénalité le remet à 0
         // Mode de jeu choisi au début par le joueur du bas : 2, 3 ou 4 joueurs.
         int playerCount = 4;
         readonly bool[] inGame = { true, true, true, true }; // place utilisée dans ce mode (index = Sides)
@@ -408,13 +410,13 @@ namespace TempOctopus
             int mult = 1;
             if (perfect)
             {
-                perfectStreak[player]++;
+                comboCount[player]++;
                 mult = PerfectMultiplier(player);
                 AddScore(player, pointsPerHit * mult);
             }
             else
             {
-                perfectStreak[player] = 0;   // un BIEN casse la série de parfaits (pas le combo)
+                comboCount[player] = 0;      // un BIEN casse le combo
                 AddScore(player, goodPoints);
             }
             FlashTarget(player, lane);
@@ -434,7 +436,7 @@ namespace TempOctopus
         int PerfectMultiplier(int player)
         {
             int m = 1;
-            foreach (var step in perfectStreakSteps) if (perfectStreak[player] >= step) m++;
+            foreach (var step in perfectStreakSteps) if (comboCount[player] >= step) m++;
             return m;
         }
 
@@ -454,6 +456,15 @@ namespace TempOctopus
             }
         }
 
+        /// <summary>Bulle longue tenue jusqu'au bout : elle compte dans le combo et profite du multiplicateur.</summary>
+        void HoldSuccess(InkBubble b)
+        {
+            comboCount[b.player]++;
+            int mult = PerfectMultiplier(b.player);
+            AddScore(b.player, pointsPerHit * mult);
+            SpawnFloater(b.player, b.lane, mult > 1 ? $"TENU ! x{mult}" : "TENU !", Theme.Or);
+        }
+
         /// <summary>Bulles longues en cours : bouton maintenu jusqu'au bout = réussie, lâché trop tôt = ratée.</summary>
         void UpdateHolds()
         {
@@ -464,9 +475,8 @@ namespace TempOctopus
                 if (songTime >= b.EndTime)
                 {
                     b.holding = false;
-                    AddScore(b.player, pointsPerHit);
                     FlashTarget(b.player, b.lane);
-                    SpawnFloater(b.player, b.lane, "TENU !", Theme.Or);
+                    HoldSuccess(b);
                     b.Burst();   // traînée vidée sur la boule : la bulle éclate
                     continue;
                 }
@@ -475,15 +485,13 @@ namespace TempOctopus
                     b.holding = false;
                     if (songTime >= b.EndTime - holdReleaseGrace)
                     {
-                        AddScore(b.player, pointsPerHit);
-                        SpawnFloater(b.player, b.lane, "TENU !", Theme.Or);
+                        HoldSuccess(b);
                         b.Burst();
                     }
                     else
                     {
                         // lâchée trop tôt : pas de bonus, le combo retombe
                         comboCount[b.player] = 0;
-                        perfectStreak[b.player] = 0;
                         RefreshPanel(b.player);
                         b.Burst();   // éclate là où elle est (sur la boule) au moment où on lâche
                         SpawnFloater(b.player, b.lane, "RATÉ !", Theme.Corail);
@@ -503,7 +511,6 @@ namespace TempOctopus
             b.Burst();                   // fenêtre de frappe passée : éclate juste après la boule fixe
             if (b.fake) return;          // laisser passer une fausse bulle, c'est bien joué
             comboCount[b.player] = 0;    // le combo retombe à zéro
-            perfectStreak[b.player] = 0;
             RefreshPanel(b.player);
             LookAt(b.player);            // la pieuvre tourne les yeux vers le dernier joueur qui s'est trompé
         }
@@ -514,7 +521,6 @@ namespace TempOctopus
         {
             playerScore[player] += pts;
             coins[player] += coinsPerHit;
-            comboCount[player]++;
             RefreshPanel(player);
         }
 
@@ -523,7 +529,6 @@ namespace TempOctopus
             int lost = Mathf.Min(pts, playerScore[player]);
             playerScore[player] -= lost;
             comboCount[player] = 0;
-            perfectStreak[player] = 0;
             RefreshPanel(player);
         }
 

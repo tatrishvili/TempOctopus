@@ -240,7 +240,7 @@ namespace TempOctopus
             if (v == null || v.score == null) return;
             v.score.text = Thousands(playerScore[player]);
             int mult = PerfectMultiplier(player);
-            v.combo.text = comboCount[player] + " COMBO" + (mult > 1 ? $" · PARFAIT x{mult}" : "");
+            v.combo.text = comboCount[player] + " COMBO" + (mult > 1 ? $" · x{mult}" : "");
             v.coinsLine.text = coins[player] + " PIÈCES";
         }
 

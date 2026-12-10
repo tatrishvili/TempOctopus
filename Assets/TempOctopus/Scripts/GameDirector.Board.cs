@@ -40,7 +40,9 @@ namespace TempOctopus
             public MeshRenderer ink;
 
             // HUD
-            public TextMesh score, combo, coinsLine, bannerTitle, bannerSub;
+            public TextMesh nameLabel, score, combo, coinsLine, bannerTitle, bannerSub;
+            public TextMesh joinPrompt;        // « APPUYER POUR REJOINDRE » sur une place non inscrite
+            public bool greyed;
             public Vector3 panelPos;
             public MeshRenderer panelBg;
             public MeshRenderer badge;
@@ -154,6 +156,61 @@ namespace TempOctopus
             BuildEffects(v);
             BuildBannerAndTimer(v);
             BuildShopView(v);
+            BuildJoinPrompt(v);
+        }
+
+        // --------------------------------------------------------------- place non inscrite
+        const string JoinPromptText = "APPUYER POUR REJOINDRE";
+
+        /// <summary>Message sous les boules, côté joueur (loin des titres de la boutique et des bannières).</summary>
+        void BuildJoinPrompt(PlayerView v)
+        {
+            v.joinPrompt = Gfx.Label("JoinPrompt", v.root, new Vector3(0f, -(hitDist + 0.65f), -0.7f), Theme.Title, 0.26f, Theme.Blanc, Sort.Banner);
+            v.joinPrompt.text = JoinPromptText;
+            v.joinPrompt.gameObject.SetActive(false);
+        }
+
+        static readonly int GreyId = Shader.PropertyToID("_Grey");
+        static readonly Color GreyText = new(0.55f, 0.55f, 0.6f, 0.8f);
+
+        /// <summary>
+        /// Place non inscrite : lignes, boules, panneau et personnage en gris, avec « APPUYER POUR REJOINDRE ».
+        /// Le gris passe par un MaterialPropertyBlock : il ne touche ni les teintes réglées par le jeu, ni les matériaux partagés.
+        /// </summary>
+        void SetSeatGreyed(int player, bool greyed)
+        {
+            var v = views[player];
+            v.greyed = greyed;
+            var block = new MaterialPropertyBlock();
+            foreach (var r in v.root.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                r.GetPropertyBlock(block);
+                block.SetFloat(GreyId, greyed ? 1f : 0f);
+                r.SetPropertyBlock(block);
+            }
+            v.nameLabel.color = greyed ? GreyText : v.light;
+            v.score.color = greyed ? GreyText : Theme.Blanc;
+            v.combo.color = greyed ? GreyText : Theme.Lila;
+            v.coinsLine.color = greyed ? GreyText : Theme.Or;
+            v.joinPrompt.text = JoinPromptText;
+            v.joinPrompt.gameObject.SetActive(greyed);
+        }
+
+        /// <summary>Message d'une place inscrite qui attend son tour (« TU JOUES AU PROCHAIN NIVEAU »), ou rien.</summary>
+        void SetJoinMessage(int player, string text)
+        {
+            var v = views[player];
+            v.joinPrompt.text = text ?? "";
+            v.joinPrompt.gameObject.SetActive(!string.IsNullOrEmpty(text));
+        }
+
+        /// <summary>Le message des places libres pulse doucement pour attirer l'œil.</summary>
+        void UpdateJoinPrompts()
+        {
+            float a = 0.55f + 0.45f * (0.5f + 0.5f * Mathf.Sin(Time.time * 3f));
+            foreach (var v in views)
+                if (v?.joinPrompt != null && v.joinPrompt.gameObject.activeSelf)
+                    v.joinPrompt.color = v.greyed ? Theme.WithAlpha(Theme.Blanc, a) : Theme.Or;
         }
 
         /// <summary>Position locale (repère du joueur) d'une ligne à une distance du centre. Ligne 0 = à sa gauche.</summary>
@@ -217,6 +274,7 @@ namespace TempOctopus
             const float x = -1.38f;
             var title = Gfx.Label("Title", root, new Vector3(x, 0.56f, 0f), Theme.Body, 0.22f, v.light, Sort.PanelText, TextAnchor.MiddleLeft);
             title.text = Playfield.CharacterName(v.side);
+            v.nameLabel = title;
             v.score = Gfx.Label("Score", root, new Vector3(x, 0.08f, 0f), Theme.Title, 0.6f, Theme.Blanc, Sort.PanelText, TextAnchor.MiddleLeft);
             v.combo = Gfx.Label("Combo", root, new Vector3(x, -0.5f, 0f), Theme.Body, 0.18f, Theme.Lila, Sort.PanelText, TextAnchor.MiddleLeft);
             v.coinsLine = Gfx.Label("Coins", root, new Vector3(-x, -0.6f, 0f), Theme.Bold, 0.24f, Theme.Or, Sort.PanelText, TextAnchor.MiddleRight);

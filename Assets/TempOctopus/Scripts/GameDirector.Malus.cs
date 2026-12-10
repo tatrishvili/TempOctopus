@@ -173,7 +173,7 @@ namespace TempOctopus
                 }
                 bool canBuy = false;
                 foreach (var c in seat.offer) if (coins[p] >= c.Cost) canBuy = true;
-                // place hors partie (mode 2 ou 3 joueurs) : on ne l'attend pas
+                // place hors partie (personne ne s'y est inscrit) : on ne l'attend pas
                 if (!inGame[p]) { seat.step = ShopStep.Done; continue; }
                 seat.step = canBuy ? ShopStep.Choose : ShopStep.Done;
                 ShowOffer(p, canBuy);

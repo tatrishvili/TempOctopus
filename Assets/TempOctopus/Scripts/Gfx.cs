@@ -204,6 +204,24 @@ namespace TempOctopus
             });
         }
 
+        /// <summary>Cœur plein (vies du niveau 2), courbe (x² + y² - 1)³ - x²y³ ≤ 0, bords lissés par sur-échantillonnage.</summary>
+        public static Texture2D Heart(Color c, int px = 64)
+        {
+            return Make($"heart{ColorUtility.ToHtmlStringRGBA(c)}{px}", px, px, (x, y) =>
+            {
+                int inside = 0;
+                for (int sy = 0; sy < 3; sy++)
+                    for (int sx = 0; sx < 3; sx++)
+                    {
+                        float u = ((x - 0.5f + (sx + 0.5f) / 3f) / px - 0.5f) * 2.6f;
+                        float v = ((y - 0.5f + (sy + 0.5f) / 3f) / px - 0.5f) * 2.6f + 0.12f;
+                        float a = u * u + v * v - 1f;
+                        if (a * a * a - u * u * v * v * v <= 0f) inside++;
+                    }
+                return Theme.WithAlpha(c, c.a * inside / 9f);
+            });
+        }
+
         /// <summary>Halo doux (allumage des cibles, lueur derrière la pieuvre). Blanc : se teinte avec le matériau.</summary>
         public static Texture2D Glow(int px = 128)
         {

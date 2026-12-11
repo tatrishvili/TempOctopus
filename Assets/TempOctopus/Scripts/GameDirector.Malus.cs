@@ -9,9 +9,9 @@ namespace TempOctopus
     ///     Il en choisit une avec ses 3 boutons, puis choisit sa cible avec les mêmes boutons :
     ///     gauche = voisin de gauche, milieu = joueur d'en face, droite = voisin de droite.
     ///     Un seul malus par joueur visé : le plus rapide prend la cible qu'il veut, elle devient « PRIS »
-    ///     pour les autres. Pour les deux derniers à envoyer un malus, la cible est attribuée
-    ///     automatiquement (sinon le dernier pourrait n'avoir plus que lui-même à viser) ;
-    ///     ils appuient quand même sur le bouton de leur carte.
+    ///     (grisée, sans numéro de bouton) pour les autres, comme une place vide. Chacun choisit toujours
+    ///     lui-même sa cible, il n'y a pas d'attribution automatique ; s'il ne reste plus personne
+    ///     à viser, le joueur garde ses pièces.
     ///  2. Révélation : chaque joueur découvre le malus qu'il a reçu et valide avec le bouton du milieu
     ///     (pas de chrono) ; tout le monde voit qui est prêt.
     ///  3. Niveau suivant : les effets s'appliquent pendant quelques secondes.
@@ -26,10 +26,7 @@ namespace TempOctopus
             public readonly MalusCard[] offer = new MalusCard[3];
             public int chosen = -1;
             public float chosenAt;   // moment où la carte a été choisie (stateTimer)
-            public int autoSlot = -1; // deux derniers : bouton de la cible attribuée automatiquement
         }
-
-        bool lastTwoAssigned;
 
         // Révélation : qui a lu sa carte et appuyé sur le bouton du milieu
         readonly bool[] revealReady = new bool[4];
@@ -186,13 +183,11 @@ namespace TempOctopus
         void StartShop()
         {
             for (int t = 0; t < 4; t++) targetTakenBy[t] = -1;
-            lastTwoAssigned = false;
             var rng = new System.Random(900 + round);
             for (int p = 0; p < 4; p++)
             {
                 var seat = seats[p];
                 seat.chosen = -1;
-                seat.autoSlot = -1;
                 // 3 cartes différentes parmi les 4, tirées au hasard
                 var pool = new List<MalusCard>(MalusCards.All);
                 for (int i = 0; i < 3; i++)
@@ -305,13 +300,10 @@ namespace TempOctopus
                     if (activeInput.GetLaneDown(p, b)) { OnShopButton(p, b); break; }
             }
 
-            // Les deux derniers à envoyer un malus : cibles attribuées automatiquement.
-            AssignLastTwo();
-
-            // Sécurité : plus aucune cible libre -> on garde ses pièces.
+            // Plus aucune cible libre (toutes prises ou places vides) -> on garde ses pièces.
             for (int p = 0; p < 4; p++)
             {
-                if (seats[p].step == ShopStep.Done || seats[p].autoSlot >= 0) continue;
+                if (seats[p].step == ShopStep.Done) continue;
                 if (FreeSlots(p).Count == 0) NoTargetLeft(p);
             }
 
@@ -340,8 +332,6 @@ namespace TempOctopus
                 }
                 seat.chosen = b;
                 seat.chosenAt = stateTimer;
-                // cible déjà attribuée (deux derniers) : la carte part directement
-                if (seat.autoSlot >= 0) { SendMalus(p, seat.autoSlot, false); return; }
                 seat.step = ShopStep.Target;
                 ShowTargets(p);
             }
@@ -350,58 +340,16 @@ namespace TempOctopus
                 int target = TargetOf(p, b);
                 if (!TargetFree(target))
                 {
-                    // un autre joueur a été plus rapide (ou la place est vide) : il faut en choisir un autre
+                    // cible grisée : déjà prise par un plus rapide, ou place vide -> il faut en choisir une autre
                     SetHeader(v, inGame[target] ? "DÉJÀ PRIS !" : "PLACE VIDE !", "CHOISIS UN AUTRE JOUEUR");
                     return;
                 }
-                SendMalus(p, b, false);
-            }
-        }
-
-        /// <summary>
-        /// Quand il ne reste que deux joueurs (ou un) à envoyer un malus, leurs cibles sont fixées ensemble,
-        /// pour que chacun ait quelqu'un à viser (sinon le dernier pourrait n'avoir plus que lui-même).
-        /// Celui qui a déjà choisi sa carte l'envoie tout de suite ; l'autre l'enverra en choisissant sa carte.
-        /// </summary>
-        void AssignLastTwo()
-        {
-            if (lastTwoAssigned) return;
-            var left = new List<int>();
-            for (int p = 0; p < 4; p++)
-                if (seats[p].step != ShopStep.Done) left.Add(p);
-            if (left.Count == 0 || left.Count > 2) return;
-            lastTwoAssigned = true;
-
-            // toutes les combinaisons de boutons (-1 = personne) : on garde celles qui servent le plus de joueurs
-            var options = new List<int>[left.Count];
-            for (int i = 0; i < left.Count; i++) { options[i] = FreeSlots(left[i]); options[i].Add(-1); }
-            var best = new List<int[]>();
-            int bestCount = -1;
-            foreach (int a in options[0])
-                foreach (int b in left.Count > 1 ? options[1] : new List<int> { -1 })
-                {
-                    if (a >= 0 && b >= 0 && TargetOf(left[0], a) == TargetOf(left[1], b)) continue;
-                    int n = (a >= 0 ? 1 : 0) + (b >= 0 ? 1 : 0);
-                    if (n > bestCount) { bestCount = n; best.Clear(); }
-                    if (n == bestCount) best.Add(new[] { a, b });
-                }
-            var pick = best[Random.Range(0, best.Count)];
-
-            for (int i = 0; i < left.Count; i++)
-            {
-                int p = left[i];
-                var seat = seats[p];
-                seat.autoSlot = pick[i];
-                if (seat.autoSlot < 0) { NoTargetLeft(p); continue; }
-                int target = TargetOf(p, seat.autoSlot);
-                targetTakenBy[target] = p;   // réservée : personne d'autre ne peut plus la prendre
-                if (seat.step == ShopStep.Target) SendMalus(p, seat.autoSlot, true);
-                else views[p].shopSub.text = $"TA CIBLE : {ColoredName(target)} · {coins[p]} PIÈCES";
+                SendMalus(p, b);
             }
         }
 
         /// <summary>Envoie le malus choisi au joueur visé par ce bouton (un seul malus par joueur visé).</summary>
-        void SendMalus(int p, int slot, bool automatic)
+        void SendMalus(int p, int slot)
         {
             var seat = seats[p];
             var card = seat.offer[seat.chosen];
@@ -412,11 +360,10 @@ namespace TempOctopus
             targetTakenBy[target] = p;
             seat.step = ShopStep.Done;
             ShowSent(p, card, target);
-            if (automatic) views[p].shopHeader.text = "DERNIER CHOIX !";
             // les autres joueurs qui choisissent leur cible voient la tuile passer à « PRIS »
             for (int o = 0; o < 4; o++)
                 if (o != p && seats[o].step == ShopStep.Target) RefreshTargetTiles(o);
-            Debug.Log($"[TempOctopus] Malus {card.Type} : {Playfield.ShortName(Sides[p])} (place {views[p].side}, bouton {slot}) -> {Playfield.ShortName(Sides[target])} (place {views[target].side}){(automatic ? " [auto]" : "")}");
+            Debug.Log($"[TempOctopus] Malus {card.Type} : {Playfield.ShortName(Sides[p])} (place {views[p].side}, bouton {slot}) -> {Playfield.ShortName(Sides[target])} (place {views[target].side})");
         }
 
         // --------------------------------------------------------------- révélation

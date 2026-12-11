@@ -10,16 +10,17 @@ namespace TempOctopus
     /// au hasard, soit on revient à sa place (vers la droite), soit on continue vers la gauche.
     /// Les deux rotations sont séparées d'au moins tableTurnMinGap secondes, dans le même niveau ou pas.
     ///
-    /// Pendant la rotation, la musique continue mais la mélodie se tait (aucune bulle) ; un tic-tac
-    /// sur les temps compte le temps qui reste (MusicTrack.Break). Le plateau tourne d'un quart de tour
-    /// à l'écran pendant le compte à rebours, puis les boutons de la nouvelle place commandent le jeu du joueur.
+    /// Pendant la rotation, la musique continue mais la mélodie se tait (aucune bulle). Compte à rebours
+    /// 5-4-3-2-1 au centre du plateau, chaque chiffre tombe pile sur un tic du son (même horloge audio,
+    /// MusicTrack.Break). Le plateau tourne d'un quart de tour pendant ce temps, puis les boutons
+    /// de la nouvelle place commandent le jeu du joueur.
     ///
     /// Le numéro d'un joueur (0..3) est son personnage, il ne change jamais ; seule sa place (seatOf) change.
     /// </summary>
     public partial class GameDirector
     {
         [Header("La table tourne")]
-        [Tooltip("Temps (s) pour changer de place ; arrondi au nombre de temps de la musique le plus proche.")]
+        [Tooltip("Temps (s) pour changer de place : un chiffre et un tic par seconde au centre du plateau.")]
         public float tableTurnDuration = 5f;
         [Tooltip("Premier niveau où la table peut tourner.")]
         public int tableTurnFromLevel = 2;
@@ -62,22 +63,103 @@ namespace TempOctopus
         readonly PlayerSide[] turnTo = new PlayerSide[4];
         readonly float[] turnFromAngle = new float[4];
         readonly Vector3[] turnPanelFrom = new Vector3[4], turnPanelTo = new Vector3[4];
-        int turnShownCount = -1;
 
         bool TurningNow => turning != null;
+
+        /// <summary>Nombre de secondes (= de chiffres et de tics) du compte à rebours.</summary>
+        int TurnTicks => Mathf.Max(1, Mathf.RoundToInt(tableTurnDuration));
+
+        // ---- compte à rebours au centre du plateau ----
+        // Un chiffre tourné vers chacune des 4 places (lisible de partout), un disque sombre sur la pieuvre,
+        // un anneau qui bat à chaque seconde et une pastille par seconde restante.
+        Transform countdownRoot;
+        MeshRenderer countdownRing;
+        readonly TextMesh[] countdownDigits = new TextMesh[4];
+        MeshRenderer[] countdownDots;
+        Vector3 countdownRingScale;
+        const float CountdownDigitSize = 0.62f;
+
+        void BuildTurnCountdown()
+        {
+            countdownRoot = new GameObject("TableTurnCountdown").transform;
+            countdownRoot.SetParent(transform, false);
+            countdownRoot.localPosition = new Vector3(0f, 0f, -1f);
+
+            const float size = 2.5f;   // dans le cercle de la pieuvre : n'empiète pas sur les lignes
+            Gfx.Quad("Disc", countdownRoot, Gfx.Disc(Theme.WithAlpha(Theme.Encre, 0.82f), 128), Vector2.one * size, Sort.Panel);
+            countdownRing = Gfx.Quad("Ring", countdownRoot, Gfx.Ring(Theme.Or, 6f, 0f, 256), Vector2.one * size, Sort.PanelText);
+            countdownRingScale = countdownRing.transform.localScale;
+
+            var dotTex = Gfx.Disc(Color.white, 32);
+            countdownDots = new MeshRenderer[TurnTicks];
+            for (int i = 0; i < countdownDots.Length; i++)
+            {
+                float a = (90f - i * 360f / countdownDots.Length) * Mathf.Deg2Rad;
+                var dot = Gfx.Quad($"Dot_{i}", countdownRoot, dotTex, Vector2.one * 0.16f, Sort.PanelText, Theme.Or);
+                dot.transform.localPosition = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f) * (size * 0.5f + 0.14f) + Vector3.back * 0.01f;   // juste autour du disque, entre les chiffres et les lignes
+                countdownDots[i] = dot;
+            }
+
+            foreach (var s in Sides)
+            {
+                // chiffre posé du côté de chaque place, tourné vers elle
+                var d = Gfx.Label($"Digit_{s}", countdownRoot, (Vector3)(Playfield.Dir(s) * 0.68f) + Vector3.back * 0.02f,
+                                  Theme.Title, CountdownDigitSize, Theme.Blanc, Sort.Banner);
+                d.transform.localRotation = Quaternion.Euler(0f, 0f, Playfield.ZRotation(s));
+                countdownDigits[(int)s] = d;
+            }
+            countdownRoot.gameObject.SetActive(false);
+        }
+
+        /// <summary>Chiffre de la seconde en cours (5..1), qui bat au moment du tic ; doré puis corail à la fin.</summary>
+        void UpdateTurnCountdown(float elapsed)
+        {
+            int ticks = TurnTicks;
+            float perTick = turning.window / ticks;
+            int done = Mathf.Clamp(Mathf.FloorToInt(elapsed / perTick), 0, ticks - 1);
+            DrawCountdown(ticks - done, Mathf.Clamp01(elapsed / perTick - done));   // 5, 4, 3, 2, 1
+        }
+
+        /// <summary>Affiche ou cache le compte à rebours du centre (aussi utilisé pour le décompte du motif du niveau 4).</summary>
+        void ShowCountdown(bool show)
+        {
+            if (countdownRoot != null && countdownRoot.gameObject.activeSelf != show) countdownRoot.gameObject.SetActive(show);
+        }
+
+        /// <summary>
+        /// Chiffre <paramref name="n"/> au centre, qui grossit au moment du tic (<paramref name="frac"/> = 0) ;
+        /// blanc, doré à 3 et 2, corail à 1 ; une pastille par chiffre restant.
+        /// </summary>
+        void DrawCountdown(int n, float frac)
+        {
+            if (countdownRoot == null) return;
+            float beat = 1f - frac;
+            float pop = 1f + 0.3f * beat * beat * beat;
+            Color col = n == 1 ? Theme.Corail : n <= 3 ? Theme.Or : Theme.Blanc;
+
+            foreach (var d in countdownDigits)
+            {
+                if (d.text != n.ToString()) d.text = n.ToString();
+                d.characterSize = CountdownDigitSize / 9.6f * pop;
+                d.color = Theme.WithAlpha(col, 0.75f + 0.25f * beat);
+            }
+            countdownRing.transform.localScale = countdownRingScale * (1f + 0.08f * beat * beat);
+            countdownRing.material.color = Theme.WithAlpha(n == 1 ? Theme.Corail : Theme.Or, 0.6f + 0.4f * beat);
+            for (int i = 0; i < countdownDots.Length; i++)
+                countdownDots[i].gameObject.SetActive(i < n);   // une pastille s'éteint à chaque seconde
+        }
 
         float TravelTimeFor(int level) => travelTimeByLevel[Mathf.Clamp(level - 1, 0, travelTimeByLevel.Length - 1)];
 
         /// <summary>
-        /// Rotation qui commence au début de la mesure <paramref name="bar"/> : le tic-tac dure le nombre de temps
-        /// le plus proche de tableTurnDuration ; les bulles reviennent quand elles ont eu le temps de faire le trajet
-        /// depuis la pieuvre, sur un temps de la musique.
+        /// Rotation qui commence au début de la mesure <paramref name="bar"/> et dure tableTurnDuration (un tic par seconde) ;
+        /// les bulles reviennent quand elles ont eu le temps de faire le trajet depuis la pieuvre, sur un temps de la musique.
         /// </summary>
         TableTurn MakeTurn(int level, int bar, bool toLeft)
         {
             float beat = MusicTrack.BeatLength(level);
             float start = bar * MusicTrack.BarLength(level);
-            float window = Mathf.Max(4, Mathf.RoundToInt(tableTurnDuration / beat)) * beat;
+            float window = TurnTicks;
             float resume = Mathf.Ceil((start + window + TravelTimeFor(level) + 0.25f) / beat) * beat;
             return new TableTurn { level = level, bar = bar, toLeft = toLeft, start = start, window = window, resume = resume };
         }
@@ -122,7 +204,7 @@ namespace TempOctopus
         {
             var res = new List<MusicTrack.Break>();
             foreach (var t in turns)
-                if (t.level == level) res.Add(new MusicTrack.Break { start = t.start, window = t.window, resume = t.resume });
+                if (t.level == level) res.Add(new MusicTrack.Break { start = t.start, window = t.window, resume = t.resume, ticks = TurnTicks });
             return res;
         }
 
@@ -152,27 +234,15 @@ namespace TempOctopus
                 v.badge.transform.localPosition = pos + BadgeOffset;
             }
 
-            int left = Mathf.Max(1, Mathf.CeilToInt(turning.window - elapsed));
-            if (left != turnShownCount)
-            {
-                turnShownCount = left;
-                for (int p = 0; p < 4; p++)
-                {
-                    bool home = turnTo[p] == Sides[p];
-                    string where = turning.toLeft ? "VA SUR LA PLACE À TA GAUCHE"
-                                 : home ? "RETOUR À TA PLACE, À TA DROITE"
-                                 : "VA SUR LA PLACE À TA DROITE";
-                    ShowBannerFor(p, $"LA TABLE TOURNE ! {left}", where);
-                }
-            }
+            UpdateTurnCountdown(elapsed);
         }
 
         void BeginTableTurn(TableTurn t)
         {
             turning = t;
-            turnShownCount = -1;
             // normalement plus aucune bulle (la mélodie s'est tue) : par sécurité, on vide le plateau
             foreach (var b in new List<InkBubble>(active)) if (b != null && !b.Bursting) b.Burst();
+            pendingTaps.Clear();   // niveau 1 : plus de 2e appui attendu
             for (int p = 0; p < 4; p++)
             {
                 var v = views[p];
@@ -181,6 +251,15 @@ namespace TempOctopus
                 turnPanelFrom[p] = v.panelPos;
                 turnPanelTo[p] = PanelPosFor(ExtFor(turnTo[p]));
             }
+            // consigne de chacun (le compte à rebours, lui, est au centre)
+            for (int p = 0; p < 4; p++)
+            {
+                bool home = turnTo[p] == Sides[p];
+                ShowBannerFor(p, "LA TABLE TOURNE !",
+                    t.toLeft ? "VA SUR LA PLACE À TA GAUCHE" : home ? "RETOUR À TA PLACE, À TA DROITE" : "VA SUR LA PLACE À TA DROITE");
+            }
+            ShowCountdown(true);
+            UpdateTurnCountdown(0f);
             octoTargetAngle += t.toLeft ? -90f : 90f;   // la pieuvre tourne avec la table
             Debug.Log($"[TempOctopus] La table tourne vers la {(t.toLeft ? "gauche" : "droite")} (niveau {Level}).");
         }
@@ -200,6 +279,7 @@ namespace TempOctopus
             turning.done = true;
             turning = null;
             HideBanner();
+            ShowCountdown(false);
             for (int p = 0; p < 4; p++)
                 if (inGame[p]) SpawnFloater(p, 1, seatOf[p] == Sides[p] ? "DE RETOUR CHEZ TOI !" : "NOUVELLE PLACE !", Theme.Or);
             Debug.Log("[TempOctopus] Places : " + string.Join(" ", System.Array.ConvertAll(Sides, s => $"{Playfield.ShortName(s)}={seatOf[(int)s]}")));

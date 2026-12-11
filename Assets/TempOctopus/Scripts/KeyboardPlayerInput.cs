@@ -7,8 +7,8 @@ namespace TempOctopus
     /// <summary>
     /// Implémentation clavier de l'abstraction d'entrée (proto, en attendant le hardware).
     /// Mapping par défaut (modifiable dans l'Inspector) :
-    ///   P0 Haut  (Rouge) : 1 2 3
-    ///   P1 Bas   (Rouge) : Numpad 1 2 3
+    ///   P0 Haut  (Rouge) : V B N
+    ///   P1 Bas   (Rouge) : 1 2 3
     ///   P2 Gauche(Bleue) : Q W E
     ///   P3 Droite(Bleue) : U I O
     /// Les touches sont lues par position physique (Input System), donc indépendantes de la langue du clavier.
@@ -32,8 +32,8 @@ namespace TempOctopus
         public void SetDefaults()
         {
             players = new PlayerKeys[4];
-            players[0] = new PlayerKeys { lane0 = Key.Digit1, lane1 = Key.Digit2, lane2 = Key.Digit3 };   // Haut / Rouge
-            players[1] = new PlayerKeys { lane0 = Key.Numpad1, lane1 = Key.Numpad2, lane2 = Key.Numpad3 }; // Bas / Rouge
+            players[0] = new PlayerKeys { lane0 = Key.V, lane1 = Key.B, lane2 = Key.N };                   // Haut / Rouge
+            players[1] = new PlayerKeys { lane0 = Key.Digit1, lane1 = Key.Digit2, lane2 = Key.Digit3 };   // Bas / Rouge
             players[2] = new PlayerKeys { lane0 = Key.Q, lane1 = Key.W, lane2 = Key.E };                   // Gauche / Bleue
             players[3] = new PlayerKeys { lane0 = Key.U, lane1 = Key.I, lane2 = Key.O };                   // Droite / Bleue
         }

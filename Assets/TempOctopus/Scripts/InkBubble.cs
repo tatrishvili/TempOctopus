@@ -24,6 +24,10 @@ namespace TempOctopus
         public bool holding;
         /// <summary>Bouton physique utilisé pour la bulle longue (la méduse électrique peut échanger les lignes).</summary>
         public int holdButton;
+        /// <summary>Niveau 1 : 1er appui fait, la bulle reste posée sur la boule en attendant le 2e appui.</summary>
+        public bool pinned;
+        /// <summary>Niveau 4 : bulle invisible du motif à rejouer de mémoire (seul son éclatement se voit).</summary>
+        public bool hidden;
 
         public bool IsHold => length > 0f;
         /// <summary>Déjà sortie de la pieuvre (visible sur la ligne).</summary>
@@ -95,21 +99,24 @@ namespace TempOctopus
             float now = director.SongTime;
             // t = 0 au spawn (centre), 1 pile sur la boule (hitTime), > 1 au-delà (vers le joueur).
             float t = T(now);
-            // Bulle longue maintenue : la tête reste sur la boule, la traînée s'y vide.
-            float headT = holding ? Mathf.Min(t, 1f) : t;
-            // Cachée tant qu'elle n'est pas encore partie (carte « Courant marin » : départ retardé, trajet plus rapide).
-            if (rend != null && rend.enabled != (t >= 0f)) rend.enabled = t >= 0f;
+            // Bulle longue maintenue (ou en attente du 2e appui) : la tête reste sur la boule, la traînée s'y vide.
+            bool stay = holding || pinned;
+            float headT = stay ? Mathf.Min(t, 1f) : t;
+            // Cachée tant qu'elle n'est pas encore partie (carte « Courant marin » : départ retardé, trajet plus rapide),
+            // et toujours pour une bulle du motif à rejouer de mémoire.
+            bool visible = t >= 0f && !hidden;
+            if (rend != null && rend.enabled != visible) rend.enabled = visible;
             transform.position = Vector3.LerpUnclamped(spawnPos, hitPos, Mathf.Max(0f, headT));
 
             if (trail != null)
             {
                 // la queue part de la pieuvre « length » secondes après la tête
                 float tailT = Mathf.Max(0f, T(now - length));
-                if (holding) tailT = Mathf.Min(tailT, 1f);
+                if (stay) tailT = Mathf.Min(tailT, 1f);
                 var head = transform.position;
                 var tail = Vector3.LerpUnclamped(spawnPos, hitPos, tailT);
                 float len = (head - tail).magnitude;
-                bool show = t >= 0f && len > 0.01f;
+                bool show = visible && len > 0.01f;
                 if (trail.gameObject.activeSelf != show) trail.gameObject.SetActive(show);
                 if (show)
                 {
@@ -127,8 +134,9 @@ namespace TempOctopus
             // Sécurité (normalement la bulle a déjà éclaté au moment où elle a été jugée) :
             // éclate une fois les boules fixes dépassées, et le bord du carré reste une limite.
             float lastT = IsHold ? T(now - length) : t;
-            if (!holding && resolved && lastT >= burstT) Burst();
-            else if (!holding && lastT >= endT) Finish();
+            if (stay) return;
+            if (resolved && lastT >= burstT) Burst();
+            else if (lastT >= endT) Finish();
         }
 
         /// <summary>Retire la bulle (et sa traînée) sans animation.</summary>
@@ -154,6 +162,7 @@ namespace TempOctopus
             if (bursting) return;
             bursting = true;
             holding = false;
+            pinned = false;
             resolved = true;
             burstAt = Time.time;
             director.Forget(this);

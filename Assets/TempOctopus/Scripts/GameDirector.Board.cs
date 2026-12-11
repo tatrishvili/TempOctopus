@@ -52,6 +52,11 @@ namespace TempOctopus
             public MeshRenderer panelBg;
             public MeshRenderer badge;
 
+            // niveau 2 : cœurs au-dessus du panneau
+            public Transform heartsRoot;
+            public MeshRenderer[] heartIcons;
+            public TextMesh heartInfo;
+
             // boutique / révélation
             public TextMesh shopHeader, shopSub, shopReady;
             public Transform shopRoot, revealRoot;
@@ -109,6 +114,7 @@ namespace TempOctopus
             sardineTex = Gfx.Note(Theme.Sardine); // fausse bulle : argentée, comme un poisson
 
             foreach (var s in Sides) BuildPlayer(s, halfW, halfH);
+            BuildTurnCountdown();
             ApplyLevelLook();
         }
 
@@ -158,6 +164,7 @@ namespace TempOctopus
 
             BuildLanes(v);
             BuildPanel(v);
+            BuildHearts(v);
             BuildEffects(v);
             BuildBannerAndTimer(v);
             BuildShopView(v);

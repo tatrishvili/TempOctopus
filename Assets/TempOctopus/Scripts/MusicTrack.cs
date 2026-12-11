@@ -13,7 +13,7 @@ namespace TempOctopus
     ///   5. « Tempête finale »    : do mineur harmonique, 140 BPM, lead doublé à l'octave, basse en doubles-croches.
     /// Chaque note de la mélodie devient une bulle : note grave -> ligne de gauche,
     /// médium -> milieu, aiguë -> droite. Les bulles suivent donc le rythme propre à chaque morceau.
-    /// Pauses « la table tourne » : la mélodie (donc les bulles) se tait, la musique continue avec un tic-tac sur les temps.
+    /// Pauses « la table tourne » : la mélodie (donc les bulles) se tait, la musique continue avec un tic par seconde.
     /// </summary>
     public static class MusicTrack
     {
@@ -24,13 +24,30 @@ namespace TempOctopus
             public float time;   // secondes depuis le début du morceau
             public int lane;     // 0 = grave (gauche), 1 = médium, 2 = aigu (droite)
             public float length; // > 0 : bulle longue, bouton à maintenir pendant ce temps (s)
+            public int kind;     // 0 = normale, 1 = motif montré (niveau 4), 2 = motif à rejouer de mémoire (invisible, muet)
         }
 
+        public const int KindNormal = 0, KindMemoryShow = 1, KindMemoryPlay = 2;
+
         /// <summary>
-        /// « La table tourne » (secondes depuis le début du morceau) : tic-tac de start à start + window,
+        /// Niveau 4 : section « motif à mémoriser » ajoutée après le morceau (secondes depuis son début).
+        /// 2 mesures où le motif est montré, 1 mesure de décompte (4 tics), 2 mesures pour le rejouer à l'aveugle.
+        /// </summary>
+        public sealed class MemoryInfo
+        {
+            public float showStart, countStart, playStart, playEnd, beat;
+            public int noteCount;
+        }
+
+        /// <summary>Mesures ajoutées par la section mémoire : montrer 2, décompte 1, rejouer 2, conclusion 1.</summary>
+        public const int MemoryBars = 6;
+
+        /// <summary>
+        /// « La table tourne » (secondes depuis le début du morceau) : <see cref="ticks"/> tics régulièrement espacés
+        /// de start à start + window (un par seconde du compte à rebours affiché), puis un « ding » ;
         /// aucune note de mélodie (donc aucune bulle) d'un temps avant start jusqu'à resume.
         /// </summary>
-        public struct Break { public float start, window, resume; }
+        public struct Break { public float start, window, resume; public int ticks; }
 
         enum Lead { Bloop, Pluck, Saw, Bell }
 
@@ -64,6 +81,7 @@ namespace TempOctopus
             public Lead lead;
             public float leadGain;
             public bool leadDouble;  // mélodie doublée une octave plus bas (son plus épais)
+            public float sameLaneGap = 0.3f; // écart minimum (s) entre deux bulles d'affilée sur la même ligne
         }
 
         static readonly Style[] Styles =
@@ -71,6 +89,7 @@ namespace TempOctopus
             new Style
             {
                 name = "Lagon", bpm = 88f,
+                sameLaneGap = 0.6f, // niveau 1 = double appui : deux bulles d'une même ligne au moins à un temps d'écart
                 // C - Am - F - G
                 bassRoot = new[] { 48, 45, 41, 43 },
                 chords = new[] { new[] { 60, 64, 67 }, new[] { 57, 60, 64 }, new[] { 57, 60, 65 }, new[] { 55, 59, 62 } },
@@ -289,17 +308,64 @@ namespace TempOctopus
             return res;
         }
 
+        /// <summary>
+        /// Motif à mémoriser : 2 mesures tirées des motifs du couplet, sans tenue ni accord, 6 à 8 notes ;
+        /// lignes équilibrées, jamais deux notes rapprochées sur la même ligne. Renvoie (mesure 0/1, croche, degré).
+        /// </summary>
+        static List<(int bar, int pos, int deg)> ComposeMemoryPattern(System.Random rng, Style st, float eighth, ref int deg)
+        {
+            var cells = new List<List<(int pos, int len)>>();
+            foreach (var c in st.cellsA) cells.Add(ParseCell(c.Replace('-', '.')));
+            List<(int pos, int len)> c0 = cells[0], c1 = cells[0];
+            int bestDiff = int.MaxValue;
+            for (int attempt = 0; attempt < 40; attempt++)
+            {
+                var a = cells[rng.Next(cells.Count)];
+                var b = cells[rng.Next(cells.Count)];
+                int n = a.Count + b.Count;
+                int diff = n < 6 ? 6 - n : n > 8 ? n - 8 : 0;
+                if (diff < bestDiff) { bestDiff = diff; c0 = a; c1 = b; }
+                if (diff == 0) break;
+            }
+
+            var res = new List<(int, int, int)>();
+            int lastLane = -1, run = 0, prevAbs = -99;
+            var laneCount = new int[3];
+            for (int b = 0; b < 2; b++)
+                foreach (var (pos, _) in b == 0 ? c0 : c1)
+                {
+                    deg = NextDegree(rng, st, deg, st.chords[b], pos % 4 == 0, laneCount, ref lastLane, ref run);
+                    int abs = b * 8 + pos;
+                    if ((abs - prevAbs) * eighth < Mathf.Max(0.3f, st.sameLaneGap) && res.Count > 0 && LaneOf(deg) == LaneOf(res[res.Count - 1].Item3))
+                    {
+                        int lane = (LaneOf(deg) + 1 + rng.Next(0, 2)) % 3;   // trop serré : une autre ligne
+                        deg = BestInLane(rng, st, lane, deg, st.chords[b], false);
+                        lastLane = lane; run = 1;
+                    }
+                    res.Add((b, pos, deg));
+                    prevAbs = abs;
+                }
+            return res;
+        }
+
         /// <summary>Compose et synthétise le morceau du niveau, d'environ <paramref name="duration"/> secondes.</summary>
-        public static AudioClip Build(int level, int seed, float duration, out List<MelodyNote> notes, IList<Break> breaks = null)
+        public static AudioClip Build(int level, int seed, float duration, out List<MelodyNote> notes, IList<Break> breaks = null,
+                                      MemoryInfo memory = null)
         {
             var st = StyleOf(level);
             float beat = 60f / st.bpm, eighth = beat * 0.5f, step = beat * 0.25f, bar = beat * 4f;
             // un nombre entier de phrases de 4 mesures, le plus proche de la durée voulue
-            int bars = BarCount(level, duration);
-            int phrases = bars / 4;
+            int songBars = BarCount(level, duration);
+            int phrases = songBars / 4;
+            int bars = songBars + (memory != null ? MemoryBars : 0);   // + section « motif à mémoriser »
             var rng = new System.Random(seed);
-            // la dernière mesure revient sur l'accord du début (résolution)
-            int ChordIndex(int b) => b == bars - 1 ? 0 : b % 4;
+            // la fin du morceau revient sur l'accord du début (résolution) ; section mémoire : mêmes accords
+            // quand on montre le motif et quand on le rejoue (I - II), décompte sur l'accord de la 4e mesure, fin sur I
+            int ChordIndex(int b)
+            {
+                if (b >= songBars) return (b - songBars) switch { 1 => 1, 2 => 3, 4 => 1, _ => 0 };
+                return b == songBars - 1 ? 0 : b % 4;
+            }
             // temps d'une croche de la mesure (swing : les contretemps arrivent un peu plus tard)
             float At(int barIndex, int pos) => barIndex * bar + pos * eighth + (pos % 2 == 1 ? st.swing * eighth : 0f);
             // pendant « la table tourne », la mélodie se tait : pas de note, donc pas de bulle
@@ -351,12 +417,12 @@ namespace TempOctopus
                     }
             events.Sort((a, c) => a.t.CompareTo(c.t));
 
-            // deux notes trop rapprochées (croches) ne tombent jamais sur la même ligne
+            // deux notes trop rapprochées ne tombent jamais sur la même ligne
             for (int e = 1; e < events.Count; e++)
             {
-                if (events[e].t - events[e - 1].t >= 0.3f || LaneOf(events[e].deg) != LaneOf(events[e - 1].deg)) continue;
+                if (events[e].t - events[e - 1].t >= st.sameLaneGap || LaneOf(events[e].deg) != LaneOf(events[e - 1].deg)) continue;
                 int avoid = LaneOf(events[e - 1].deg);
-                int next = e + 1 < events.Count && events[e + 1].t - events[e].t < 0.3f ? LaneOf(events[e + 1].deg) : -1;
+                int next = e + 1 < events.Count && events[e + 1].t - events[e].t < st.sameLaneGap ? LaneOf(events[e + 1].deg) : -1;
                 int lane = 0;
                 while (lane == avoid || lane == next) lane++;
                 int bi = ChordIndex(Mathf.FloorToInt(events[e].t / bar));
@@ -378,7 +444,7 @@ namespace TempOctopus
                 float beatPos = t / beat;
                 bool onBeat = Mathf.Abs(beatPos - Mathf.Round(beatPos)) < 0.01f;
                 bool roomy = (e + 1 >= events.Count || events[e + 1].t - t >= beat * 0.9f)
-                          && (e == 0 || t - events[e - 1].t >= 0.3f);
+                          && (e == 0 || t - events[e - 1].t >= st.sameLaneGap);
                 bool downbeat = Mathf.Abs(t / bar - Mathf.Round(t / bar)) < 0.01f;
                 float chance = st.chordChance * (downbeat ? 1.6f : 1f);
                 if (!onBeat || !roomy || rng.NextDouble() >= chance) continue;
@@ -395,6 +461,27 @@ namespace TempOctopus
                     notes.Add(new MelodyNote { time = t, lane = l2 });
                     melody.Add((t, st.scale[d2], 0f));
                 }
+            }
+
+            // ---- niveau 4 : motif à mémoriser, montré puis rejoué à l'aveugle ----
+            if (memory != null)
+            {
+                int mb = songBars;
+                var pattern = ComposeMemoryPattern(rng, st, eighth, ref deg);
+                foreach (var (b, pos, d) in pattern)
+                {
+                    float t = At(mb + b, pos);
+                    notes.Add(new MelodyNote { time = t, lane = LaneOf(d), kind = KindMemoryShow });
+                    melody.Add((t, st.scale[d], 0f));
+                    // même motif 3 mesures plus tard : bulle invisible, et la mélodie se tait (c'est au joueur)
+                    notes.Add(new MelodyNote { time = At(mb + 3 + b, pos), lane = LaneOf(d), kind = KindMemoryPlay });
+                }
+                memory.showStart = mb * bar;
+                memory.countStart = (mb + 2) * bar;
+                memory.playStart = (mb + 3) * bar;
+                memory.playEnd = (mb + 5) * bar;
+                memory.beat = beat;
+                memory.noteCount = pattern.Count;
             }
 
             // ---- synthèse ----
@@ -429,14 +516,22 @@ namespace TempOctopus
                 if (st.leadDouble) Voice(buf, t, Hz(midi - 12), len, st.lead, st.leadGain * 0.6f);
             }
 
-            // « la table tourne » : alarme, tic-tac sur chaque temps (les 3 derniers plus aigus), puis « ding »
+            // motif à mémoriser : alarme au début, 4 tics de décompte (le dernier aigu), « ding » à la fin
+            if (memory != null)
+            {
+                Alarm(buf, memory.showStart);
+                for (int k = 0; k < 4; k++) Tick(buf, memory.countStart + k * beat, k == 3);
+                Ding(buf, memory.playEnd);
+            }
+
+            // « la table tourne » : alarme, un tic par seconde du compte à rebours (3, 2, 1 plus aigus), puis « ding »
             if (breaks != null)
                 foreach (var br in breaks)
                 {
-                    int n = Mathf.Max(1, Mathf.RoundToInt(br.window / beat));
+                    int n = Mathf.Max(1, br.ticks);
                     Alarm(buf, br.start);
-                    for (int k = 0; k < n; k++) Tick(buf, br.start + k * beat, k >= n - 3);
-                    Ding(buf, br.start + n * beat);
+                    for (int k = 0; k < n; k++) Tick(buf, br.start + k * br.window / n, k >= n - 3);
+                    Ding(buf, br.start + br.window);
                 }
 
             // mixage : saturation douce + fondu de fin

@@ -5,9 +5,15 @@ namespace TempOctopus
 {
     /// <summary>
     /// Musique générée en code, « pour le fun » en attendant la vraie musique du jeu.
-    /// Batterie + basse + nappe sous-marine + mélodie « bulles », en la mineur.
+    /// Un morceau différent par niveau (tonalité, accords, instruments, batterie, rythme), difficulté qui monte doucement :
+    ///   1. « Lagon »             : do majeur, 88 BPM, kalimba sous l'eau, notes sur les temps et longues tenues.
+    ///   2. « Récif funky »       : mi mineur, 104 BPM, lead carré « wah », rythmes syncopés (contretemps).
+    ///   3. « Épave fantôme »     : la mineur harmonique, 116 BPM, cloches, rythme « swing » (ternaire).
+    ///   4. « Abysses en colère » : ré mineur harmonique, 126 BPM, lead en dents de scie, croches.
+    ///   5. « Tempête finale »    : do mineur harmonique, 140 BPM, lead doublé à l'octave, basse en doubles-croches.
     /// Chaque note de la mélodie devient une bulle : note grave -> ligne de gauche,
-    /// médium -> milieu, aiguë -> droite. Plus le niveau monte, plus le tempo et la mélodie s'accélèrent.
+    /// médium -> milieu, aiguë -> droite. Les bulles suivent donc le rythme propre à chaque morceau.
+    /// Pauses « la table tourne » : la mélodie (donc les bulles) se tait, la musique continue avec un tic-tac sur les temps.
     /// </summary>
     public static class MusicTrack
     {
@@ -20,33 +26,174 @@ namespace TempOctopus
             public float length; // > 0 : bulle longue, bouton à maintenir pendant ce temps (s)
         }
 
-        // par niveau : tempo, probabilité d'une note sur chaque temps, croches en plus
-        static readonly float[] Bpm = { 96f, 108f, 120f };
-        static readonly float[] NoteChance = { 0.45f, 0.42f, 0.48f };
-        static readonly float[] EighthChance = { 0f, 0.03f, 0.07f };
-        // bulles longues (quand la note suivante est assez loin) et accords (2 ou 3 boutons en même temps)
-        static readonly float[] HoldChance = { 0.25f, 0.3f, 0.3f };
-        static readonly float[] ChordChance = { 0.12f, 0.18f, 0.24f };
-        static readonly float[] TripleShare = { 0.2f, 0.3f, 0.4f }; // part des accords à 3 boutons
+        /// <summary>
+        /// « La table tourne » (secondes depuis le début du morceau) : tic-tac de start à start + window,
+        /// aucune note de mélodie (donc aucune bulle) d'un temps avant start jusqu'à resume.
+        /// </summary>
+        public struct Break { public float start, window, resume; }
 
-        // la mineur : Am - F - C - G (une mesure chacun)
-        static readonly int[] BassRoot = { 45, 41, 48, 43 };
-        static readonly int[][] PadChord = { new[] { 57, 60, 64 }, new[] { 53, 57, 60 }, new[] { 55, 60, 64 }, new[] { 55, 59, 62 } };
-        // pentatonique de la mineur sur 1,5 octave : 8 degrés -> 3 lignes
-        static readonly int[] Scale = { 69, 72, 74, 76, 79, 81, 84, 86 };
+        enum Lead { Bloop, Pluck, Saw, Bell }
 
-        public static float BeatLength(int level) => 60f / Bpm[Mathf.Clamp(level - 1, 0, 2)];
+        /// <summary>Tout ce qui distingue un morceau d'un autre.</summary>
+        sealed class Style
+        {
+            public string name;
+            public float bpm;
+            public float swing;      // 0 = croches droites ; 0.33 = croches ternaires (le contretemps arrive plus tard)
+            public int[] bassRoot;   // une fondamentale par mesure (4 mesures)
+            public int[][] chords;   // nappe : un accord par mesure
+            public int[] scale;      // 8 degrés : {0,1,2} -> gauche, {3,4} -> milieu, {5,6,7} -> droite
+
+            // Rythme de la mélodie (= des bulles), une mesure par motif, en croches :
+            // 'x' = une note, '-' = la note précédente est tenue, '.' = silence.
+            // Une note tenue sur 3 croches ou plus devient une bulle longue.
+            public string[] cellsA;  // couplet
+            public string[] cellsB;  // pont (changement de rythme au 3e passage)
+            public string endCell;   // dernière mesure du morceau
+            public int tonic;        // degré de la note finale (la tonique)
+            public float chordChance, tripleShare; // accords à 2 ou 3 boutons, sur les temps forts
+
+            // Batterie et basse : 16 doubles-croches par mesure.
+            // kick/clap : 'x' fort, 'o' léger ; hat : 'x' fermé, 'o' léger, 'O' ouvert ;
+            // basse : 'r' fondamentale, 'o' octave, 'f' quinte, '.' silence.
+            public string kick, clap, hat, bass;
+            public float bassNote;   // durée d'une note de basse (s)
+            public float hatDecay;   // plus petit = charleston plus long (shaker)
+            public float padGain;
+            public bool crash;       // cymbale au début de chaque phrase
+            public Lead lead;
+            public float leadGain;
+            public bool leadDouble;  // mélodie doublée une octave plus bas (son plus épais)
+        }
+
+        static readonly Style[] Styles =
+        {
+            new Style
+            {
+                name = "Lagon", bpm = 88f,
+                // C - Am - F - G
+                bassRoot = new[] { 48, 45, 41, 43 },
+                chords = new[] { new[] { 60, 64, 67 }, new[] { 57, 60, 64 }, new[] { 57, 60, 65 }, new[] { 55, 59, 62 } },
+                scale = new[] { 72, 74, 76, 79, 81, 84, 86, 88 }, // pentatonique de do
+                cellsA = new[] { "x...x.x.", "x---x.x.", "x.x.x---", "x...x---", "x.x.x...", "x-----x." },
+                cellsB = new[] { "x.x.x...", "x---x---", "x.x.xx..", "x...x.x." },
+                endCell = "x.x.x---", tonic = 5,
+                chordChance = 0.08f, tripleShare = 0.2f,
+                kick = "x.......x.......",
+                clap = "....o.......o...",
+                hat  = "x.o.x.o.x.o.x.o.",
+                bass = "r.......f...o...",
+                bassNote = 0.5f, hatDecay = 35f, padGain = 0.045f, crash = false,
+                lead = Lead.Bloop, leadGain = 0.26f,
+            },
+            new Style
+            {
+                name = "Récif funky", bpm = 104f,
+                // Em7 - A7 - G - D
+                bassRoot = new[] { 40, 45, 43, 38 },
+                chords = new[] { new[] { 55, 59, 62, 64 }, new[] { 55, 57, 61, 64 }, new[] { 55, 59, 62, 67 }, new[] { 54, 57, 62, 66 } },
+                scale = new[] { 64, 67, 69, 71, 74, 76, 79, 81 }, // pentatonique de mi mineur
+                cellsA = new[] { "x..x..x.", "x..x....", "x..x.x--", "x--x..x.", ".x.x....", "x..x...x" },
+                cellsB = new[] { "x.xx..x.", ".xx.x...", "x----.x.", "x..xx..." },
+                endCell = "x..x.x--", tonic = 5,
+                chordChance = 0.12f, tripleShare = 0.3f,
+                kick = "x.....x...x..o..",
+                clap = "....x..o....x...",
+                hat  = "xoxoxoxoxoxoxoxo",
+                bass = "r..r..o.r.f.r.o.",
+                bassNote = 0.16f, hatDecay = 80f, padGain = 0.03f, crash = false,
+                lead = Lead.Pluck, leadGain = 0.2f,
+            },
+            new Style
+            {
+                name = "Épave fantôme", bpm = 116f, swing = 0.33f,
+                // Am - Dm - G - E
+                bassRoot = new[] { 45, 50, 43, 40 },
+                chords = new[] { new[] { 57, 60, 64 }, new[] { 57, 62, 65 }, new[] { 55, 59, 62 }, new[] { 56, 59, 64 } },
+                scale = new[] { 69, 71, 72, 76, 77, 80, 81, 84 }, // la mineur harmonique (sol dièse)
+                // jamais un contretemps (retardé par le swing) juste avant un temps : ce serait trop serré
+                cellsA = new[] { "x...x.x.", "x.xx.x..", "x---x.x.", "x.x.x---", "xx..x...", "x..x.x.." },
+                cellsB = new[] { "x.x.x...", "x---x---", "xx.x.x..", "x.x.xx.." },
+                endCell = "x.x.x---", tonic = 6,
+                chordChance = 0.12f, tripleShare = 0.3f,
+                // grille en croches seulement (le swing décale les contretemps)
+                kick = "x.....x.x.......",
+                clap = "....x.......x...",
+                hat  = "x.o.x.o.x.o.x.o.",
+                bass = "r...f...o...f...",
+                bassNote = 0.4f, hatDecay = 25f, padGain = 0.035f, crash = false,
+                lead = Lead.Bell, leadGain = 0.24f,
+            },
+            new Style
+            {
+                name = "Abysses en colère", bpm = 126f,
+                // Dm - Bb - Gm - A
+                bassRoot = new[] { 38, 46, 43, 45 },
+                chords = new[] { new[] { 57, 62, 65 }, new[] { 58, 62, 65 }, new[] { 55, 58, 62 }, new[] { 57, 61, 64 } },
+                scale = new[] { 62, 65, 67, 69, 70, 73, 74, 77 }, // ré mineur harmonique (do dièse)
+                cellsA = new[] { "x.x.x.x.", "x.xx.x..", "x---x.x.", "x...x.x.", "x..xx.x.", "x.x.x..." },
+                cellsB = new[] { "x.x.x.xx", "xx.xx.x.", "x---xx..", "x.xx.xx." },
+                endCell = "x.x.x---", tonic = 6,
+                chordChance = 0.18f, tripleShare = 0.4f,
+                kick = "x...x...x...x...",
+                clap = "....x.......x..o",
+                hat  = "o.O.o.O.o.O.o.O.",
+                bass = "r.r.o.r.r.r.o.r.",
+                bassNote = 0.12f, hatDecay = 70f, padGain = 0.028f, crash = true,
+                lead = Lead.Saw, leadGain = 0.15f,
+            },
+            new Style
+            {
+                name = "Tempête finale", bpm = 140f,
+                // Cm - Ab - Bb - G
+                bassRoot = new[] { 48, 44, 46, 43 },
+                chords = new[] { new[] { 60, 63, 67 }, new[] { 60, 63, 68 }, new[] { 58, 62, 65 }, new[] { 59, 62, 67 } },
+                scale = new[] { 72, 74, 75, 79, 80, 83, 84, 86 }, // do mineur harmonique (si bécarre)
+                cellsA = new[] { "x.x.x.x.", "x.xx.x.x", "x---x.x.", "xx.xx.x.", "x...x.x.", "x..xx.x." },
+                cellsB = new[] { "x.x.x.xx", "xx.xx.x.", "x---xx..", "x.xx.xx." },
+                endCell = "x.x.x---", tonic = 6,
+                chordChance = 0.22f, tripleShare = 0.45f,
+                kick = "x...x...x...x.x.",
+                clap = "....x.......x...",
+                hat  = "x.O.x.O.x.O.xoOo",
+                bass = "rrorrrorrrorrrof",
+                bassNote = 0.09f, hatDecay = 75f, padGain = 0.03f, crash = true,
+                lead = Lead.Saw, leadGain = 0.13f, leadDouble = true,
+            },
+        };
+
+        /// <summary>Nombre de niveaux qui ont leur propre morceau.</summary>
+        public static int SongCount => Styles.Length;
+
+        static Style StyleOf(int level) => Styles[Mathf.Clamp(level - 1, 0, Styles.Length - 1)];
+
+        public static float BeatLength(int level) => 60f / StyleOf(level).bpm;
+
+        public static float BarLength(int level) => 4f * BeatLength(level);
+
+        /// <summary>Nom du morceau du niveau.</summary>
+        public static string SongName(int level) => StyleOf(level).name;
+
+        /// <summary>Nombre de mesures du morceau : un nombre entier de phrases de 4 mesures, au plus près de la durée voulue.</summary>
+        public static int BarCount(int level, float duration) =>
+            4 * Mathf.Max(1, Mathf.RoundToInt(duration / (BarLength(level) * 4f)));
 
         static float Hz(int midi) => 440f * Mathf.Pow(2f, (midi - 69) / 12f);
-        // grave {0,1,2} -> gauche, médium {3,4} -> milieu, aigu {5,6,7} -> droite
         static int LaneOf(int degree) => degree < 3 ? 0 : degree < 5 ? 1 : 2;
         static readonly int[] LaneLow = { 0, 3, 5 }, LaneHigh = { 2, 4, 7 };
 
+        /// <summary>Une note de la phrase : position (croches dans la mesure), durée (croches), degré.</summary>
+        struct Ev { public int pos, len, deg; }
+
+        // ------------------------------------------------------------------ composition
+
         /// <summary>
-        /// Choisit la note suivante en équilibrant les 3 lignes (sinon presque tout tombait au milieu)
-        /// et en évitant plus de 2 notes de suite sur la même ligne.
+        /// Choisit la note suivante : d'abord la ligne, en équilibrant les 3 lignes et en évitant
+        /// plus de 2 notes de suite sur la même ; puis, dans la ligne, la hauteur qui chante le mieux
+        /// (proche de la précédente, de préférence une note de l'accord sur les temps forts).
         /// </summary>
-        static int NextDegree(System.Random rng, int prevDeg, int[] laneCount, ref int lastLane, ref int run)
+        static int NextDegree(System.Random rng, Style st, int prevDeg, int[] chord, bool strong,
+                              int[] laneCount, ref int lastLane, ref int run)
         {
             var w = new float[3];
             float sum = 0f;
@@ -59,98 +206,194 @@ namespace TempOctopus
             float pick = (float)rng.NextDouble() * sum;
             int lane = 2;
             for (int l = 0; l < 3; l++) { if (pick < w[l]) { lane = l; break; } pick -= w[l]; }
-            // dans la ligne choisie, la hauteur la plus proche de la note précédente (mélodie qui chante), parfois une voisine
-            int deg = Mathf.Clamp(prevDeg, LaneLow[lane], LaneHigh[lane]);
-            if (rng.NextDouble() < 0.4) deg = Mathf.Clamp(deg + rng.Next(-1, 2), LaneLow[lane], LaneHigh[lane]);
+
+            int deg = BestInLane(rng, st, lane, prevDeg, chord, strong);
             laneCount[lane]++;
             run = lane == lastLane ? run + 1 : 1;
             lastLane = lane;
             return deg;
         }
 
-        /// <summary>Compose et synthétise un morceau d'environ <paramref name="duration"/> secondes.</summary>
-        public static AudioClip Build(int level, int seed, float duration, out List<MelodyNote> notes)
+        static int BestInLane(System.Random rng, Style st, int lane, int prevDeg, int[] chord, bool strong)
         {
-            int li = Mathf.Clamp(level - 1, 0, 2);
-            float beat = 60f / Bpm[li];
-            float bar = beat * 4f;
-            int bars = Mathf.CeilToInt(duration / bar);
-            var rng = new System.Random(seed);
+            int best = LaneLow[lane];
+            float bestScore = float.MaxValue;
+            for (int d = LaneLow[lane]; d <= LaneHigh[lane]; d++)
+            {
+                bool chordTone = false;
+                foreach (int m in chord) if ((st.scale[d] - m) % 12 == 0) chordTone = true;
+                float score = Mathf.Abs(d - prevDeg) + (chordTone ? 0f : strong ? 2.5f : 0.6f) + (float)rng.NextDouble() * 1.2f;
+                if (score < bestScore) { bestScore = score; best = d; }
+            }
+            return best;
+        }
 
-            // ---- composition : un motif de 4 mesures, rejoué avec variations ----
-            var motif = new int[16];         // degré de la note sur chaque temps, -1 = silence
+        /// <summary>Lit un motif "x--x..x." : position et durée (en croches) de chaque note.</summary>
+        static List<(int pos, int len)> ParseCell(string cell)
+        {
+            var res = new List<(int, int)>();
+            for (int i = 0; i < cell.Length; i++)
+            {
+                if (cell[i] != 'x') continue;
+                int len = 1;
+                while (i + len < cell.Length && cell[i + len] == '-') len++;
+                res.Add((i, len));
+            }
+            return res;
+        }
+
+        /// <summary>Compose une phrase de 4 mesures à partir des motifs rythmiques du style.</summary>
+        static List<Ev>[] ComposePhrase(System.Random rng, Style st, string[] pool, bool ending,
+                                        int[] laneCount, ref int deg, ref int lastLane, ref int run)
+        {
+            var phrase = new List<Ev>[4];
+            string prevCell = null;
+            for (int b = 0; b < 4; b++)
+            {
+                string cell;
+                if (ending && b == 3) cell = st.endCell;
+                else
+                {
+                    do cell = pool[rng.Next(pool.Length)]; while (cell == prevCell && pool.Length > 1);
+                }
+                prevCell = cell;
+                phrase[b] = new List<Ev>();
+                foreach (var (pos, len) in ParseCell(cell))
+                {
+                    deg = NextDegree(rng, st, deg, st.chords[b], pos % 4 == 0, laneCount, ref lastLane, ref run);
+                    phrase[b].Add(new Ev { pos = pos, len = len, deg = deg });
+                }
+            }
+            return phrase;
+        }
+
+        /// <summary>Rejoue une phrase avec des variations : autre hauteur dans la même ligne (les bulles restent reconnaissables), ou un silence.</summary>
+        static List<Ev>[] Vary(System.Random rng, List<Ev>[] src)
+        {
+            var res = new List<Ev>[4];
+            for (int b = 0; b < 4; b++)
+            {
+                res[b] = new List<Ev>();
+                for (int i = 0; i < src[b].Count; i++)
+                {
+                    var e = src[b][i];
+                    if (i > 0 && e.len < 3 && rng.NextDouble() < 0.08) continue; // un silence (jamais le 1er temps)
+                    if (rng.NextDouble() < 0.3)
+                    {
+                        int l = LaneOf(e.deg);
+                        e.deg = Mathf.Clamp(e.deg + rng.Next(-1, 2), LaneLow[l], LaneHigh[l]);
+                    }
+                    res[b].Add(e);
+                }
+            }
+            return res;
+        }
+
+        /// <summary>Compose et synthétise le morceau du niveau, d'environ <paramref name="duration"/> secondes.</summary>
+        public static AudioClip Build(int level, int seed, float duration, out List<MelodyNote> notes, IList<Break> breaks = null)
+        {
+            var st = StyleOf(level);
+            float beat = 60f / st.bpm, eighth = beat * 0.5f, step = beat * 0.25f, bar = beat * 4f;
+            // un nombre entier de phrases de 4 mesures, le plus proche de la durée voulue
+            int bars = BarCount(level, duration);
+            int phrases = bars / 4;
+            var rng = new System.Random(seed);
+            // la dernière mesure revient sur l'accord du début (résolution)
+            int ChordIndex(int b) => b == bars - 1 ? 0 : b % 4;
+            // temps d'une croche de la mesure (swing : les contretemps arrivent un peu plus tard)
+            float At(int barIndex, int pos) => barIndex * bar + pos * eighth + (pos % 2 == 1 ? st.swing * eighth : 0f);
+            // pendant « la table tourne », la mélodie se tait : pas de note, donc pas de bulle
+            bool Silenced(float t, float len)
+            {
+                if (breaks == null) return false;
+                foreach (var br in breaks)
+                    if (t + len > br.start - beat && t < br.resume) return true;
+                return false;
+            }
+
+            // ---- structure : A A' B A' B' ... (la dernière phrase se termine sur une note tenue) ----
             int deg = 3, lastLane = -1, run = 0;
             var laneCount = new int[3];
-            for (int i = 0; i < 16; i++)
+            var phraseA = ComposePhrase(rng, st, st.cellsA, false, laneCount, ref deg, ref lastLane, ref run);
+            var phraseB = ComposePhrase(rng, st, st.cellsB, false, laneCount, ref deg, ref lastLane, ref run);
+            var song = new List<List<Ev>[]>();
+            for (int p = 0; p < phrases; p++)
             {
-                bool strong = i % 4 == 0;
-                if (strong || rng.NextDouble() < NoteChance[li])
+                var src = p % 4 == 2 ? phraseB : phraseA;
+                var ph = p == 0 ? phraseA : Vary(rng, src);
+                if (p == phrases - 1)
                 {
-                    deg = NextDegree(rng, deg, laneCount, ref lastLane, ref run);
-                    motif[i] = deg;
+                    // fin : la dernière mesure est remplacée par le motif de fin, qui retombe sur la tonique
+                    var end = new List<Ev>();
+                    var cells = ParseCell(st.endCell);
+                    for (int i = 0; i < cells.Count; i++)
+                    {
+                        bool last = i == cells.Count - 1;
+                        int d = last ? st.tonic : BestInLane(rng, st, i % 3, deg, st.chords[0], cells[i].pos % 4 == 0);
+                        end.Add(new Ev { pos = cells[i].pos, len = cells[i].len, deg = d });
+                    }
+                    ph = new[] { ph[0], ph[1], ph[2], end };
                 }
-                else motif[i] = -1;
+                song.Add(ph);
             }
 
-            var events = new List<(float t, int deg)>();
-            for (int b = 0; b < bars; b++)
-            {
-                for (int q = 0; q < 4; q++)
-                {
-                    int i = (b % 4) * 4 + q;
-                    int d = motif[i];
-                    if (b >= 4 && d >= 0 && rng.NextDouble() < 0.3) // variation au 2e passage : autre hauteur (même ligne), ou un silence
-                        d = rng.NextDouble() < 0.25 ? -1 : Mathf.Clamp(d + rng.Next(-1, 2), LaneLow[LaneOf(d)], LaneHigh[LaneOf(d)]);
-                    float t = b * bar + q * beat;
-                    if (t < 0.6f || t > duration) continue;
-                    if (d >= 0)
+            // ---- événements : temps, degré, durée ----
+            var events = new List<(float t, int deg, float len)>();
+            for (int p = 0; p < song.Count; p++)
+                for (int b = 0; b < 4; b++)
+                    foreach (var e in song[p][b])
                     {
-                        events.Add((t, d));
-                        // petite croche juste après (niveaux 2 et 3)
-                        if (rng.NextDouble() < EighthChance[li] && t + beat * 0.5f <= duration)
-                            events.Add((t + beat * 0.5f, Mathf.Clamp(d + (rng.Next(0, 2) == 0 ? -1 : 1), 0, Scale.Length - 1)));
+                        float t = At(p * 4 + b, e.pos);
+                        // tenue de 3 croches ou plus : bulle longue, relâchée une croche avant la note suivante
+                        float len = e.len >= 3 ? At(p * 4 + b, e.pos + e.len - 1) - t : 0f;
+                        if (t < 0.6f || Silenced(t, len)) continue;
+                        events.Add((t, e.deg, len));
                     }
-                }
-            }
             events.Sort((a, c) => a.t.CompareTo(c.t));
 
-            // bulles longues et accords
+            // deux notes trop rapprochées (croches) ne tombent jamais sur la même ligne
+            for (int e = 1; e < events.Count; e++)
+            {
+                if (events[e].t - events[e - 1].t >= 0.3f || LaneOf(events[e].deg) != LaneOf(events[e - 1].deg)) continue;
+                int avoid = LaneOf(events[e - 1].deg);
+                int next = e + 1 < events.Count && events[e + 1].t - events[e].t < 0.3f ? LaneOf(events[e + 1].deg) : -1;
+                int lane = 0;
+                while (lane == avoid || lane == next) lane++;
+                int bi = ChordIndex(Mathf.FloorToInt(events[e].t / bar));
+                events[e] = (events[e].t, BestInLane(rng, st, lane, events[e].deg, st.chords[bi], false), events[e].len);
+            }
+
+            // ---- bulles : une par note, plus les accords (2 ou 3 boutons en même temps) ----
             notes = new List<MelodyNote>();
-            var melody = new List<(float t, int midi)>();
-            var holds = new List<(float t, int midi, float len)>();
+            var melody = new List<(float t, int midi, float len)>();
             for (int e = 0; e < events.Count; e++)
             {
-                var (t, d) = events[e];
+                var (t, d, len) = events[e];
                 int lane = LaneOf(d);
-                float gap = (e + 1 < events.Count ? events[e + 1].t : duration + beat) - t;
+                notes.Add(new MelodyNote { time = t, lane = lane, length = len });
+                melody.Add((t, st.scale[d], len));
+                if (len > 0f) continue;
 
-                // assez de place avant la note suivante : on la tient (au plus 2 temps)
-                if (gap >= 1.5f * beat && rng.NextDouble() < HoldChance[li])
+                // accord seulement sur un temps, et si aucune note ne suit de trop près
+                float beatPos = t / beat;
+                bool onBeat = Mathf.Abs(beatPos - Mathf.Round(beatPos)) < 0.01f;
+                bool roomy = (e + 1 >= events.Count || events[e + 1].t - t >= beat * 0.9f)
+                          && (e == 0 || t - events[e - 1].t >= 0.3f);
+                bool downbeat = Mathf.Abs(t / bar - Mathf.Round(t / bar)) < 0.01f;
+                float chance = st.chordChance * (downbeat ? 1.6f : 1f);
+                if (!onBeat || !roomy || rng.NextDouble() >= chance) continue;
+
+                int extra = rng.NextDouble() < st.tripleShare ? 2 : 1;
+                var others = new List<int> { 0, 1, 2 };
+                others.Remove(lane);
+                if (extra == 1 && rng.Next(0, 2) == 0) others.Reverse();
+                int bi = ChordIndex(Mathf.FloorToInt(t / bar + 0.01f));
+                for (int k = 0; k < extra; k++)
                 {
-                    float len = Mathf.Min(gap - 0.5f * beat, 2f * beat);
-                    notes.Add(new MelodyNote { time = t, lane = lane, length = len });
-                    holds.Add((t, Scale[d], len));
-                    continue;
-                }
-
-                notes.Add(new MelodyNote { time = t, lane = lane });
-                melody.Add((t, Scale[d]));
-
-                // accord sur un temps : 1 ou 2 autres lignes en même temps
-                bool onBeat = Mathf.Abs(t / beat - Mathf.Round(t / beat)) < 0.01f;
-                if (onBeat && rng.NextDouble() < ChordChance[li])
-                {
-                    int extra = rng.NextDouble() < TripleShare[li] ? 2 : 1;
-                    var others = new List<int> { 0, 1, 2 };
-                    others.Remove(lane);
-                    if (extra == 1 && rng.Next(0, 2) == 0) others.Reverse();
-                    for (int k = 0; k < extra; k++)
-                    {
-                        int l2 = others[k];
-                        int d2 = Mathf.Clamp(d, LaneLow[l2], LaneHigh[l2]);
-                        notes.Add(new MelodyNote { time = t, lane = l2 });
-                        melody.Add((t, Scale[d2]));
-                    }
+                    int l2 = others[k];
+                    int d2 = BestInLane(rng, st, l2, d, st.chords[bi], true);
+                    notes.Add(new MelodyNote { time = t, lane = l2 });
+                    melody.Add((t, st.scale[d2], 0f));
                 }
             }
 
@@ -162,24 +405,41 @@ namespace TempOctopus
             for (int b = 0; b < bars; b++)
             {
                 float t0 = b * bar;
-                int chord = b % 4;
-                Pad(buf, t0, bar, PadChord[chord]);
-                for (int e = 0; e < 8; e++) // croches
+                int ci = ChordIndex(b);
+                Pad(buf, t0, bar, st.chords[ci], st.padGain);
+                if (st.crash && b % 4 == 0) Crash(buf, t0, noise);
+                for (int s = 0; s < 16; s++)
                 {
-                    float t = t0 + e * beat * 0.5f;
-                    Bass(buf, t, Hz(BassRoot[chord] + (e % 2 == 1 ? 12 : 0)), e % 2 == 0 ? 0.32f : 0.2f);
-                    Hat(buf, t, noise, e % 2 == 1 ? 0.07f : 0.035f);
+                    float t = t0 + s * step + (s % 4 == 2 ? st.swing * eighth : 0f);
+                    char k = st.kick[s], c = st.clap[s], h = st.hat[s], ba = st.bass[s];
+                    if (k != '.') Kick(buf, t, k == 'x' ? 1f : 0.55f);
+                    if (c != '.') Clap(buf, t, noise, c == 'x' ? 1f : 0.4f);
+                    if (h == 'O') Hat(buf, t, noise, 0.06f, 14f);
+                    else if (h != '.') Hat(buf, t, noise, h == 'x' ? 0.06f : 0.03f, st.hatDecay);
+                    if (ba != '.')
+                    {
+                        int midi = st.bassRoot[ci] + (ba == 'o' ? 12 : ba == 'f' ? 7 : 0);
+                        Bass(buf, t, Hz(midi), s % 4 == 0 ? 0.32f : 0.24f, st.bassNote);
+                    }
                 }
-                Kick(buf, t0);
-                Kick(buf, t0 + 2f * beat);
-                if (li >= 1) Kick(buf, t0 + 2.5f * beat, 0.6f);
-                Clap(buf, t0 + beat, noise);
-                Clap(buf, t0 + 3f * beat, noise);
             }
-            foreach (var (t, midi) in melody) Bloop(buf, t, Hz(midi));
-            foreach (var (t, midi, len) in holds) Sustain(buf, t, Hz(midi), len);
+            foreach (var (t, midi, len) in melody)
+            {
+                Voice(buf, t, Hz(midi), len, st.lead, st.leadGain);
+                if (st.leadDouble) Voice(buf, t, Hz(midi - 12), len, st.lead, st.leadGain * 0.6f);
+            }
 
-            // mixage : saturation douce + fondus
+            // « la table tourne » : alarme, tic-tac sur chaque temps (les 3 derniers plus aigus), puis « ding »
+            if (breaks != null)
+                foreach (var br in breaks)
+                {
+                    int n = Mathf.Max(1, Mathf.RoundToInt(br.window / beat));
+                    Alarm(buf, br.start);
+                    for (int k = 0; k < n; k++) Tick(buf, br.start + k * beat, k >= n - 3);
+                    Ding(buf, br.start + n * beat);
+                }
+
+            // mixage : saturation douce + fondu de fin
             int fadeOut = (int)(1.8f * SampleRate);
             for (int i = 0; i < buf.Length; i++)
             {
@@ -188,7 +448,7 @@ namespace TempOctopus
                 buf[i] = s;
             }
 
-            var clip = AudioClip.Create($"TempOctopus_Niveau{level}", buf.Length, 1, SampleRate, false);
+            var clip = AudioClip.Create($"TempOctopus_Niveau{level}_{st.name}", buf.Length, 1, SampleRate, false);
             clip.SetData(buf, 0);
             return clip;
         }
@@ -208,7 +468,7 @@ namespace TempOctopus
             }
         }
 
-        static void Clap(float[] buf, float t, System.Random rng)
+        static void Clap(float[] buf, float t, System.Random rng, float amp = 1f)
         {
             int s0 = (int)(t * SampleRate), n = (int)(0.18f * SampleRate);
             float prev = 0f;
@@ -218,37 +478,51 @@ namespace TempOctopus
                 float w = (float)(rng.NextDouble() * 2 - 1);
                 float hp = w - prev; prev = w;   // bruit plus clair
                 float tone = Mathf.Sin(2 * Mathf.PI * 190f * x);
-                buf[s0 + i] += (hp * 0.22f + tone * 0.12f) * Mathf.Exp(-x * 22f);
+                buf[s0 + i] += (hp * 0.22f + tone * 0.12f) * Mathf.Exp(-x * 22f) * amp;
             }
         }
 
-        static void Hat(float[] buf, float t, System.Random rng, float amp)
+        static void Hat(float[] buf, float t, System.Random rng, float amp, float decay)
         {
-            int s0 = (int)(t * SampleRate), n = (int)(0.05f * SampleRate);
+            int s0 = (int)(t * SampleRate), n = (int)(Mathf.Min(0.4f, 5f / decay) * SampleRate);
             float prev = 0f;
             for (int i = 0; i < n && s0 + i < buf.Length; i++)
             {
                 float x = i / (float)SampleRate;
                 float w = (float)(rng.NextDouble() * 2 - 1);
                 float hp = w - prev; prev = w;
-                buf[s0 + i] += hp * amp * Mathf.Exp(-x * 70f);
+                buf[s0 + i] += hp * amp * Mathf.Exp(-x * decay);
             }
         }
 
-        static void Bass(float[] buf, float t, float hz, float amp)
+        /// <summary>Cymbale : bruit clair qui s'éteint lentement (début de phrase, niveau 3).</summary>
+        static void Crash(float[] buf, float t, System.Random rng)
         {
-            int s0 = (int)(t * SampleRate), n = (int)(0.24f * SampleRate);
+            int s0 = (int)(t * SampleRate), n = (int)(1.4f * SampleRate);
+            float prev = 0f;
+            for (int i = 0; i < n && s0 + i < buf.Length; i++)
+            {
+                float x = i / (float)SampleRate;
+                float w = (float)(rng.NextDouble() * 2 - 1);
+                float hp = w - prev; prev = w;
+                buf[s0 + i] += hp * 0.08f * Mathf.Exp(-x * 3.2f);
+            }
+        }
+
+        static void Bass(float[] buf, float t, float hz, float amp, float dur)
+        {
+            int s0 = (int)(t * SampleRate), n = (int)((dur + 0.05f) * SampleRate);
             for (int i = 0; i < n && s0 + i < buf.Length; i++)
             {
                 float x = i / (float)SampleRate;
                 float ph = hz * x;
                 float tri = 1f - 4f * Mathf.Abs(ph - Mathf.Floor(ph + 0.5f)); // triangle
-                float env = Mathf.Min(1f, x * 200f) * Mathf.Exp(-x * 9f);
+                float env = Mathf.Min(1f, x * 200f) * Mathf.Exp(-x * 4f / dur) * Mathf.Clamp01((dur + 0.05f - x) / 0.05f);
                 buf[s0 + i] += (tri * 0.6f + Mathf.Sin(2 * Mathf.PI * hz * x) * 0.4f) * env * amp;
             }
         }
 
-        static void Pad(float[] buf, float t, float dur, int[] chord)
+        static void Pad(float[] buf, float t, float dur, int[] chord, float gain)
         {
             int s0 = (int)(t * SampleRate), n = (int)((dur + 0.4f) * SampleRate);
             for (int i = 0; i < n && s0 + i < buf.Length; i++)
@@ -258,38 +532,108 @@ namespace TempOctopus
                 float wob = 1f + 0.004f * Mathf.Sin(2 * Mathf.PI * 4.5f * x); // ondulation « sous l'eau »
                 float s = 0f;
                 foreach (int m in chord) s += Mathf.Sin(2 * Mathf.PI * Hz(m) * wob * x);
-                buf[s0 + i] += s * 0.035f * env;
+                buf[s0 + i] += s * gain * env;
             }
         }
 
-        /// <summary>Note tenue (bulle longue) : même attaque que la bulle, puis le son reste jusqu'au bout.</summary>
-        static void Sustain(float[] buf, float t, float hz, float len)
+        /// <summary>Tic-tac de « la table tourne » : petit bloc de bois, plus aigu et plus fort pour les derniers.</summary>
+        static void Tick(float[] buf, float t, bool accent)
         {
-            int s0 = (int)(t * SampleRate), n = (int)((len + 0.3f) * SampleRate);
+            int s0 = (int)(t * SampleRate), n = (int)(0.09f * SampleRate);
+            float hz = accent ? 1760f : 1175f, amp = accent ? 0.32f : 0.24f;
+            for (int i = 0; i < n && s0 + i < buf.Length; i++)
+            {
+                float x = i / (float)SampleRate;
+                float s = Mathf.Sin(2f * Mathf.PI * hz * x) * 0.7f + Mathf.Sin(2f * Mathf.PI * hz * 2.4f * x) * 0.3f;
+                buf[s0 + i] += s * Mathf.Exp(-x * 45f) * amp;
+            }
+        }
+
+        /// <summary>Alarme au début de « la table tourne » : deux glissandos qui montent.</summary>
+        static void Alarm(float[] buf, float t)
+        {
+            int s0 = (int)(t * SampleRate), n = (int)(0.5f * SampleRate);
             double phase = 0;
             for (int i = 0; i < n && s0 + i < buf.Length; i++)
             {
                 float x = i / (float)SampleRate;
-                float vib = 1f + 0.006f * Mathf.Sin(2 * Mathf.PI * 5.5f * x) * Mathf.Min(1f, x * 4f);
-                float f = hz * vib * (1f - 0.18f * Mathf.Exp(-x * 60f));
+                float k = (x % 0.25f) / 0.25f;               // deux « whoop » de 0,25 s
+                float f = 500f + 600f * k;
                 phase += 2 * System.Math.PI * f / SampleRate;
-                float env = Mathf.Min(1f, x * 300f) * (x < len ? 0.75f + 0.25f * Mathf.Exp(-x * 6f) : Mathf.Exp(-(x - len) * 14f));
-                buf[s0 + i] += ((float)System.Math.Sin(phase) * 0.8f + (float)System.Math.Sin(2 * phase) * 0.15f) * env * 0.22f;
+                float env = Mathf.Min(1f, k * 30f) * (1f - k * 0.6f);
+                buf[s0 + i] += ((float)System.Math.Sin(phase) * 0.7f + (float)System.Math.Sin(2 * phase) * 0.3f) * env * 0.16f;
             }
         }
 
-        /// <summary>Note « bulle » : sinus qui glisse vers le haut à l'attaque, avec une harmonique.</summary>
-        static void Bloop(float[] buf, float t, float hz)
+        /// <summary>« Ding » de fin de rotation : tout le monde est à sa nouvelle place.</summary>
+        static void Ding(float[] buf, float t)
         {
-            int s0 = (int)(t * SampleRate), n = (int)(0.42f * SampleRate);
-            double phase = 0;
+            int s0 = (int)(t * SampleRate), n = (int)(1.2f * SampleRate);
             for (int i = 0; i < n && s0 + i < buf.Length; i++)
             {
                 float x = i / (float)SampleRate;
-                float f = hz * (1f - 0.18f * Mathf.Exp(-x * 60f));
-                phase += 2 * System.Math.PI * f / SampleRate;
-                float env = Mathf.Min(1f, x * 300f) * Mathf.Exp(-x * 7f);
-                buf[s0 + i] += ((float)System.Math.Sin(phase) * 0.8f + (float)System.Math.Sin(2 * phase) * 0.2f) * env * 0.26f;
+                float s = Mathf.Sin(2f * Mathf.PI * 1568f * x) * 0.7f + Mathf.Sin(2f * Mathf.PI * 1568f * 2.76f * x) * 0.25f * Mathf.Exp(-x * 6f);
+                buf[s0 + i] += s * Mathf.Min(1f, x * 400f) * Mathf.Exp(-x * 3.5f) * 0.22f;
+            }
+        }
+
+        /// <summary>
+        /// Note de la mélodie (= une bulle). <paramref name="hold"/> = 0 : note courte ;
+        /// sinon le son tient pendant toute la bulle longue, puis s'éteint.
+        /// Bloop : sinus qui glisse vers le haut (kalimba sous l'eau) ;
+        /// Pluck : onde carrée filtrée qui s'ouvre puis se ferme (« wah ») ;
+        /// Saw : deux dents de scie désaccordées, brillantes.
+        /// </summary>
+        static void Voice(float[] buf, float t, float hz, float hold, Lead kind, float gain)
+        {
+            bool held = hold > 0f;
+            float tail = kind == Lead.Bell ? 0.7f : kind == Lead.Bloop ? 0.42f : 0.3f;
+            int s0 = (int)(t * SampleRate), n = (int)(((held ? hold : 0f) + tail) * SampleRate);
+            double ph1 = 0, ph2 = 0, ph3 = 0;
+            float lp = 0f;
+            for (int i = 0; i < n && s0 + i < buf.Length; i++)
+            {
+                float x = i / (float)SampleRate;
+                float vib = held ? 1f + 0.006f * Mathf.Sin(2 * Mathf.PI * 5.5f * x) * Mathf.Min(1f, x * 4f) : 1f;
+                float glide = kind == Lead.Bloop ? 1f - 0.18f * Mathf.Exp(-x * 60f) : 1f;
+                float f = hz * vib * glide;
+                ph1 += f / SampleRate; ph1 -= System.Math.Floor(ph1);
+                ph2 += f * 1.006 / SampleRate; ph2 -= System.Math.Floor(ph2);
+                ph3 += f * 2.76 / SampleRate; ph3 -= System.Math.Floor(ph3);   // partiel inharmonique (cloche)
+
+                float s, decay;
+                switch (kind)
+                {
+                    case Lead.Pluck:
+                    {
+                        float sq = ph1 < 0.5 ? 1f : -1f;
+                        float cutoff = 500f + 3500f * Mathf.Exp(-x * (held ? 4f : 16f));
+                        lp += (1f - Mathf.Exp(-2f * Mathf.PI * cutoff / SampleRate)) * (sq - lp);
+                        s = lp; decay = 9f;
+                        break;
+                    }
+                    case Lead.Saw:
+                    {
+                        float saw = (float)(ph1 * 2 - 1) + (float)(ph2 * 2 - 1);
+                        float cutoff = 1800f + 3000f * Mathf.Exp(-x * 10f);
+                        lp += (1f - Mathf.Exp(-2f * Mathf.PI * cutoff / SampleRate)) * (saw * 0.5f - lp);
+                        s = lp; decay = 6f;
+                        break;
+                    }
+                    case Lead.Bell:
+                        s = Mathf.Sin(2f * Mathf.PI * (float)ph1) * 0.75f + Mathf.Sin(2f * Mathf.PI * (float)ph3) * 0.3f * Mathf.Exp(-x * 9f);
+                        decay = 5f;
+                        break;
+                    default:
+                        s = Mathf.Sin(2f * Mathf.PI * (float)ph1) * 0.8f + Mathf.Sin(4f * Mathf.PI * (float)ph1) * 0.2f;
+                        decay = 7f;
+                        break;
+                }
+
+                float env = Mathf.Min(1f, x * 300f) * (!held ? Mathf.Exp(-x * decay)
+                          : x < hold ? 0.75f + 0.25f * Mathf.Exp(-x * 6f)
+                          : 0.75f * Mathf.Exp(-(x - hold) * 14f));
+                buf[s0 + i] += s * env * gain;
             }
         }
     }

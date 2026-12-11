@@ -59,12 +59,22 @@ namespace TempOctopus
         /// <summary>On peut viser ce joueur : il joue (place non vide) et personne ne l'a déjà pris.</summary>
         bool TargetFree(int target) => inGame[target] && targetTakenBy[target] < 0;
 
+        /// <summary>
+        /// Joueur visé par un bouton, d'après les places actuelles (la table a pu tourner) :
+        /// gauche = celui assis à sa gauche, milieu = celui d'en face, droite = celui à sa droite.
+        /// </summary>
+        int TargetOf(int p, int slot) => PlayerAt(Playfield.TargetForSlot(views[p].side, slot));
+
+        /// <summary>Nom du joueur (son personnage) coloré à sa couleur, pour les textes de la boutique.</summary>
+        static string ColoredName(int p) =>
+            $"<color=#{ColorUtility.ToHtmlStringRGB(Theme.PlayerColor(Sides[p]))}>{Playfield.ShortName(Sides[p])}</color>";
+
         /// <summary>Boutons (0..2) du joueur qui visent encore une cible libre.</summary>
         List<int> FreeSlots(int p)
         {
             var free = new List<int>();
             for (int b = 0; b < 3; b++)
-                if (TargetFree((int)Playfield.TargetForSlot(views[p].side, b))) free.Add(b);
+                if (TargetFree(TargetOf(p, b))) free.Add(b);
             return free;
         }
         readonly List<PendingMalus> pending = new();   // achetés en boutique, appliqués au niveau suivant
@@ -127,7 +137,27 @@ namespace TempOctopus
 
             v.revealRoot = new GameObject("Reveal").transform;
             v.revealRoot.SetParent(v.root, false);
+            LayoutShop(v);
             HideShopView(v);
+        }
+
+        /// <summary>Positions de la boutique selon la place du joueur (les côtés ont plus de place) : rappelé quand la table tourne.</summary>
+        void LayoutShop(PlayerView v)
+        {
+            float near = v.CardNear;
+            float cardY = -(near + CardH * 0.5f);
+            v.shopHeader.transform.localPosition = new Vector3(0f, -(near - 0.62f), -0.6f);
+            v.shopSub.transform.localPosition = new Vector3(0f, -(near - 0.27f), -0.6f);
+            v.shopReady.transform.localPosition = new Vector3(0f, -(near - 1.08f), -0.6f);
+            for (int i = 0; i < 3; i++)
+            {
+                float x = (i - 1) * (CardW + 0.15f);
+                v.card[i].transform.localPosition = new Vector3(x, cardY, -0.8f);
+                v.cardCost[i].transform.localPosition = new Vector3(x, cardY - CardH * 0.43f, -0.9f);
+                v.cardKey[i].transform.localPosition = new Vector3(x - CardW * 0.5f + 0.12f, cardY + CardH * 0.5f - 0.12f, -0.9f);
+                v.tile[i].transform.localPosition = new Vector3(x, -(near + 0.85f), -0.8f);
+                v.tileText[i].transform.localPosition = new Vector3(x, -(near + 0.85f), -0.9f);
+            }
         }
 
         void HideShopView(PlayerView v)
@@ -238,15 +268,13 @@ namespace TempOctopus
             {
                 v.card[i].gameObject.SetActive(false);
                 v.cardCost[i].gameObject.SetActive(false);
-                var target = Playfield.TargetForSlot(v.side, i);
-                bool free = TargetFree((int)target);
+                int target = TargetOf(p, i);
+                bool free = TargetFree(target);
                 v.cardKey[i].SetActive(free);
                 v.tile[i].gameObject.SetActive(true);
                 v.tile[i].material.color = free ? Color.white : GreyCard;
                 v.tileText[i].gameObject.SetActive(true);
-                string who = free
-                    ? $"<color=#{ColorUtility.ToHtmlStringRGB(Theme.PlayerColor(target))}>{Playfield.ShortName(target)}</color>"
-                    : (inGame[(int)target] ? "PRIS" : "PLACE VIDE");
+                string who = free ? ColoredName(target) : (inGame[target] ? "PRIS" : "PLACE VIDE");
                 v.tileText[i].text = $"{SlotWord(i)}\n{who}";
                 v.tileText[i].color = free ? Theme.Blanc : Theme.WithAlpha(Theme.Blanc, 0.45f);
                 PlaceKeyOnTile(v, i);
@@ -257,10 +285,10 @@ namespace TempOctopus
         void PlaceKeyOnTile(PlayerView v, int i) =>
             v.cardKey[i].transform.localPosition = new Vector3((i - 1) * (CardW + 0.15f) - CardW * 0.5f + 0.12f, -(v.CardNear + 0.85f) + 0.75f - 0.12f, -0.9f);
 
-        void ShowSent(int p, MalusCard card, PlayerSide target)
+        void ShowSent(int p, MalusCard card, int target)
         {
             var v = views[p];
-            SetHeader(v, "MALUS ENVOYÉ !", $"{card.Title.ToUpperInvariant()} POUR {Playfield.ShortName(target)}");
+            SetHeader(v, "MALUS ENVOYÉ !", $"{card.Title.ToUpperInvariant()} POUR {Playfield.ShortName(Sides[target])}");
             v.shopRoot.gameObject.SetActive(false);
         }
 
@@ -319,11 +347,11 @@ namespace TempOctopus
             }
             else if (seat.step == ShopStep.Target)
             {
-                var target = Playfield.TargetForSlot(v.side, b);
-                if (!TargetFree((int)target))
+                int target = TargetOf(p, b);
+                if (!TargetFree(target))
                 {
                     // un autre joueur a été plus rapide (ou la place est vide) : il faut en choisir un autre
-                    SetHeader(v, inGame[(int)target] ? "DÉJÀ PRIS !" : "PLACE VIDE !", "CHOISIS UN AUTRE JOUEUR");
+                    SetHeader(v, inGame[target] ? "DÉJÀ PRIS !" : "PLACE VIDE !", "CHOISIS UN AUTRE JOUEUR");
                     return;
                 }
                 SendMalus(p, b, false);
@@ -352,7 +380,7 @@ namespace TempOctopus
             foreach (int a in options[0])
                 foreach (int b in left.Count > 1 ? options[1] : new List<int> { -1 })
                 {
-                    if (a >= 0 && b >= 0 && Playfield.TargetForSlot(views[left[0]].side, a) == Playfield.TargetForSlot(views[left[1]].side, b)) continue;
+                    if (a >= 0 && b >= 0 && TargetOf(left[0], a) == TargetOf(left[1], b)) continue;
                     int n = (a >= 0 ? 1 : 0) + (b >= 0 ? 1 : 0);
                     if (n > bestCount) { bestCount = n; best.Clear(); }
                     if (n == bestCount) best.Add(new[] { a, b });
@@ -365,10 +393,10 @@ namespace TempOctopus
                 var seat = seats[p];
                 seat.autoSlot = pick[i];
                 if (seat.autoSlot < 0) { NoTargetLeft(p); continue; }
-                var target = Playfield.TargetForSlot(views[p].side, seat.autoSlot);
-                targetTakenBy[(int)target] = p;   // réservée : personne d'autre ne peut plus la prendre
+                int target = TargetOf(p, seat.autoSlot);
+                targetTakenBy[target] = p;   // réservée : personne d'autre ne peut plus la prendre
                 if (seat.step == ShopStep.Target) SendMalus(p, seat.autoSlot, true);
-                else views[p].shopSub.text = $"TA CIBLE : <color=#{ColorUtility.ToHtmlStringRGB(Theme.PlayerColor(target))}>{Playfield.ShortName(target)}</color> · {coins[p]} PIÈCES";
+                else views[p].shopSub.text = $"TA CIBLE : {ColoredName(target)} · {coins[p]} PIÈCES";
             }
         }
 
@@ -377,18 +405,18 @@ namespace TempOctopus
         {
             var seat = seats[p];
             var card = seat.offer[seat.chosen];
-            var target = Playfield.TargetForSlot(views[p].side, slot);
+            int target = TargetOf(p, slot);
             coins[p] -= card.Cost;
             RefreshPanel(p);
-            pending.Add(new PendingMalus { from = p, to = (int)target, type = card.Type });
-            targetTakenBy[(int)target] = p;
+            pending.Add(new PendingMalus { from = p, to = target, type = card.Type });
+            targetTakenBy[target] = p;
             seat.step = ShopStep.Done;
             ShowSent(p, card, target);
             if (automatic) views[p].shopHeader.text = "DERNIER CHOIX !";
             // les autres joueurs qui choisissent leur cible voient la tuile passer à « PRIS »
             for (int o = 0; o < 4; o++)
                 if (o != p && seats[o].step == ShopStep.Target) RefreshTargetTiles(o);
-            Debug.Log($"[TempOctopus] Malus {card.Type} : {Playfield.ShortName(views[p].side)} ({views[p].side}, bouton {slot}) -> {Playfield.ShortName(target)} ({target}){(automatic ? " [auto]" : "")}");
+            Debug.Log($"[TempOctopus] Malus {card.Type} : {Playfield.ShortName(Sides[p])} (place {views[p].side}, bouton {slot}) -> {Playfield.ShortName(Sides[target])} (place {views[target].side}){(automatic ? " [auto]" : "")}");
         }
 
         // --------------------------------------------------------------- révélation
@@ -452,7 +480,7 @@ namespace TempOctopus
                 if (!revealReady[p]) all = false;
                 // liste des prêts : uniquement les joueurs concernés par une carte malus qui ont validé
                 else if (inGame[p] && pending.Exists(m => m.to == p))
-                    readyNames.Add($"<color=#{ColorUtility.ToHtmlStringRGB(Theme.PlayerColor(Sides[p]))}>{Playfield.ShortName(Sides[p])}</color>");
+                    readyNames.Add(ColoredName(p));
             }
             string list = readyNames.Count > 0 ? "PRÊTS : " + string.Join(" · ", readyNames) : "";
 

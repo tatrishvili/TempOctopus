@@ -123,12 +123,22 @@ namespace TempOctopus
         public static readonly Color BlueTeamLight = Hex("#9be6f4");
         public static readonly Color Sardine = Hex("#c9d2e3");
 
-        /// <summary>Couleur de la pieuvre et du halo central par niveau (violet, orange, rouge).</summary>
+        /// <summary>Couleur du halo central par niveau : violet, magenta, orange, orange brûlé, rouge.</summary>
         public static Color LevelGlow(int level) => level switch
         {
-            2 => Hex("#f59e0b"),
-            3 => Hex("#ef4444"),
+            2 => Hex("#d946ef"),
+            3 => Hex("#f59e0b"),
+            4 => Hex("#f97316"),
+            5 => Hex("#ef4444"),
             _ => Violet
+        };
+
+        /// <summary>Illustration de la pieuvre par niveau (0 violette, 1 orange, 2 rouge) : calme, agacée, en colère.</summary>
+        public static int OctopusArt(int level) => level switch
+        {
+            <= 2 => 0,
+            <= 4 => 1,
+            _ => 2
         };
 
         /// <summary>Une couleur par joueur pour ses bulles et ses lignes (Canva : « chaque joueur a des bulles d'une couleur différente »).</summary>

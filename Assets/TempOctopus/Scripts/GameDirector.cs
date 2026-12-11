@@ -12,8 +12,9 @@ namespace TempOctopus
     ///   Les places non inscrites restent grisées (« APPUYER POUR REJOINDRE ») : on peut rejoindre en retard,
     ///   avec 0 point (tout de suite pendant l'intro / le rythme, sinon au niveau suivant).
     ///   Chaque place a son personnage fixe (Playfield.CharacterName). Chacun pour soi, pas d'équipes.
-    /// Partie = 3 niveaux (plus de manches). Un niveau :
+    /// Partie = 5 niveaux (plus de manches), un morceau différent par niveau (MusicTrack). Un niveau :
     ///   intro -> rythme -> fin du niveau -> boutique des cartes malus -> révélation des malus.
+    /// La table tourne 2 fois par partie (GameDirector.TableTurn.cs) : chacun change de place, son jeu le suit.
     /// Les malus achetés s'appliquent pendant le niveau suivant du joueur visé (un malus au plus par joueur).
     /// Bulles : simples, accords (2 ou 3 boutons en même temps) et bulles longues (bouton à maintenir).
     /// Combo = PARFAIT d'affilée : paliers 5 / 10 / 20 -> x2 / x3 / x4 sur les 100 pts du PARFAIT.
@@ -27,6 +28,7 @@ namespace TempOctopus
     ///   GameDirector.cs        état de la partie, rythme, score (logique de bulles de Naomi conservée)
     ///   GameDirector.Board.cs  construction du plateau et du HUD au style du site
     ///   GameDirector.Malus.cs  boutique, révélation et effets des 4 cartes malus
+    ///   GameDirector.TableTurn.cs  « la table tourne » : changements de place pendant la partie
     /// </summary>
     public partial class GameDirector : MonoBehaviour
     {
@@ -45,12 +47,12 @@ namespace TempOctopus
         [Tooltip("Temps (s) pendant lequel un joueur inscrit maintient un bouton pour lancer la partie.")]
         public float launchHoldTime = 1.5f;
 
-        [Header("Partie : 3 niveaux, sans manches")]
-        public int levelCount = 3;
+        [Header("Partie : 5 niveaux, sans manches")]
+        public int levelCount = 5;
         [Tooltip("Durée du rythme par niveau (s).")]
         public float levelDuration = 40f;
         [Tooltip("Trajet pieuvre -> boule, par niveau (s). Plus petit = bulles plus rapides.")]
-        public float[] travelTimeByLevel = { 1.45f, 1.2f, 1.0f };
+        public float[] travelTimeByLevel = { 1.5f, 1.35f, 1.2f, 1.05f, 0.95f };
         public float firstNoteLead = 1.0f;
         [Range(0.05f, 0.4f)] public float hitWindow = 0.18f;
         [Tooltip("Écart max (s) pour afficher PARFAIT au lieu de BIEN.")]
@@ -156,6 +158,8 @@ namespace TempOctopus
                 if (input.players == null || input.players.Length != 4) input.SetDefaults();
                 activeInput = input;
             }
+            // chaque joueur lit les boutons de la place où il est assis (elle change quand la table tourne)
+            activeInput = new SeatInput(activeInput, seatOf);
             music = gameObject.AddComponent<AudioSource>();
             music.playOnAwake = false;
             music.loop = false;
@@ -196,6 +200,7 @@ namespace TempOctopus
                     StartRhythm();
                     break;
                 case State.RoundEnd:
+                    FinishTableTurn();   // sécurité : une rotation en cours se termine avec le niveau
                     EndRhythmVisuals();
                     if (music != null) music.Stop();
                     for (int p = 0; p < 4; p++)
@@ -255,8 +260,10 @@ namespace TempOctopus
 
         static string LevelTagline(int level) => level switch
         {
-            2 => "ELLE S'AGACE, ÇA ACCÉLÈRE.",
-            3 => "COLÈRE ROUGE. BONNE CHANCE.",
+            2 => "ELLE DÉPLIE SES TENTACULES...",
+            3 => "ELLE S'AGACE, ÇA ACCÉLÈRE.",
+            4 => "ÇA BOUILLONNE DANS LES ABYSSES.",
+            5 => "COLÈRE ROUGE. BONNE CHANCE.",
             _ => "ELLE EST CALME. POUR L'INSTANT."
         };
 
@@ -293,7 +300,7 @@ namespace TempOctopus
         {
             if (preparedRound == round && preparedClip != null) return;
             if (preparedClip != null) Destroy(preparedClip);
-            preparedClip = MusicTrack.Build(Level, 1234 + round, levelDuration, out preparedNotes);
+            preparedClip = MusicTrack.Build(Level, 1234 + round, levelDuration, out preparedNotes, BreaksFor(Level));
             preparedRound = round;
         }
 
@@ -321,10 +328,13 @@ namespace TempOctopus
                 nextNote++;
             }
 
+            // la table tourne : pendant le compte à rebours, on change de place, les boutons ne comptent pas
+            UpdateTableTurn();
+
             // entrées : bouton physique -> ligne (la méduse électrique peut en échanger deux)
             for (int p = 0; p < 4; p++)
             {
-                if (!inGame[p]) continue;   // place hors partie : ses boutons ne font rien
+                if (!inGame[p] || TurningNow) continue;   // place hors partie, ou en train de changer de place
                 for (int b = 0; b < 3; b++)
                     if (activeInput.GetLaneDown(p, b))
                         TryHit(p, MapButton(p, b), b);
@@ -334,7 +344,7 @@ namespace TempOctopus
             UpdateMalusEffects();
 
             // fin de phase : toutes les notes émises ET toutes les bulles arrivées au bord du carré
-            if (nextNote >= beatmap.Count && active.Count == 0 && songTime > lastHitTime + despawnAfter)
+            if (nextNote >= beatmap.Count && active.Count == 0 && songTime > lastHitTime + despawnAfter && !TurningNow)
                 EnterState(State.RoundEnd);
         }
 
@@ -348,11 +358,33 @@ namespace TempOctopus
                 float travel = travelTime * (HasMalusAt(p, MalusType.CourantMarin, n.hitTime) ? courantFactor : 1f);
                 SpawnBubble(p, n.lane, n.hitTime, travel, false, n.length);
 
-                // Banc de sardines : une fausse bulle sur le contretemps, sur une ligne au hasard.
+                // Banc de sardines : une fausse bulle sur le contretemps, sur une ligne au hasard
+                // (jamais sur une ligne où une vraie bulle arrive au même moment : on ne pourrait pas les distinguer).
                 float fakeTime = n.hitTime + beatLength * 0.5f;
                 if (HasMalusAt(p, MalusType.BancDeSardines, fakeTime))
-                    SpawnBubble(p, sardineRng.Next(0, 3), fakeTime, travelTime, true);
+                {
+                    int start = sardineRng.Next(0, 3);
+                    for (int k = 0; k < 3; k++)
+                    {
+                        int lane = (start + k) % 3;
+                        if (RealNoteNear(lane, fakeTime)) continue;
+                        SpawnBubble(p, lane, fakeTime, travelTime, true);
+                        break;
+                    }
+                }
             }
+        }
+
+        /// <summary>Une vraie bulle (ou la traînée d'une bulle longue) passe-t-elle sur cette ligne vers ce moment ?</summary>
+        bool RealNoteNear(int lane, float time)
+        {
+            float margin = hitWindow * 1.5f;
+            foreach (var n in beatmap)
+            {
+                if (n.lane != lane) continue;
+                if (time > n.hitTime - margin && time < n.hitTime + n.length + margin) return true;
+            }
+            return false;
         }
 
         void SpawnBubble(int p, int lane, float hitTime, float travel, bool fake, float length = 0f)
@@ -715,6 +747,7 @@ namespace TempOctopus
                 if (inGame[p]) names.Add(Playfield.ShortName(Sides[p]));
             }
             Debug.Log($"[TempOctopus] Partie à {playerCount} joueurs : {string.Join(", ", names)}");
+            ScheduleTableTurns();
             EnterState(State.RoundIntro);
         }
 
@@ -723,7 +756,7 @@ namespace TempOctopus
         // Intro ou rythme : elle joue tout de suite (bulles dès la note suivante).
         // Fin de niveau, boutique, révélation : inscrite tout de suite, elle joue au niveau suivant.
 
-        bool LateJoinOpen => state is State.RoundIntro or State.Rhythm or State.RoundEnd or State.Shop or State.Reveal;
+        bool LateJoinOpen => (state is State.RoundIntro or State.Rhythm or State.RoundEnd or State.Shop or State.Reveal) && !TurningNow;
         bool PlaysNow => state is State.RoundIntro or State.Rhythm;
 
         /// <summary>Appelé après le tick de l'état : l'appui qui inscrit ne compte donc pas comme un coup raté.</summary>

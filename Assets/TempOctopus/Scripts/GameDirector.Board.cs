@@ -18,9 +18,13 @@ namespace TempOctopus
                              Badge = 12, Banner = 13, Card = 14, CardText = 15;
         }
 
+        /// <summary>
+        /// Le jeu d'un joueur (index = son personnage, fixe). Il est posé devant la place <see cref="side"/>,
+        /// qui change quand la table tourne : tout le repère (lignes, panneau, boutique) suit le joueur.
+        /// </summary>
         class PlayerView
         {
-            public PlayerSide side;
+            public PlayerSide side;            // place où il est assis en ce moment
             public int index;
             public Color color, light;
             public Transform root;
@@ -44,6 +48,7 @@ namespace TempOctopus
             public TextMesh joinPrompt;        // « APPUYER POUR REJOINDRE » sur une place non inscrite
             public bool greyed;
             public Vector3 panelPos;
+            public Transform panelRoot;
             public MeshRenderer panelBg;
             public MeshRenderer badge;
 
@@ -140,7 +145,7 @@ namespace TempOctopus
             var v = new PlayerView { side = s, index = (int)s };
             v.color = Theme.PlayerColor(s);
             v.light = Color.Lerp(v.color, Color.white, 0.3f);
-            v.ext = v.SideSeat ? new Vector2(halfH, halfW) : new Vector2(halfW, halfH);
+            v.ext = ExtFor(s);
             // même distance pour les 4 joueurs : la zone de jeu reste un carré, personne n'est avantagé
             v.hit = hitDist;
             v.end = hitDist + overshoot;   // fin de la ligne = bord du carré (la bulle continue jusque-là)
@@ -157,6 +162,30 @@ namespace TempOctopus
             BuildBannerAndTimer(v);
             BuildShopView(v);
             BuildJoinPrompt(v);
+        }
+
+        // --------------------------------------------------------------- mise en page selon la place
+        static readonly Vector3 BadgeOffset = new(-PanelHalfW - 0.55f, 0f, 0f);
+
+        /// <summary>Demi-étendue de l'écran vue depuis une place (les côtés voient l'écran « en hauteur »).</summary>
+        Vector2 ExtFor(PlayerSide s)
+        {
+            float halfH = cam != null ? cam.orthographicSize : 5.4f;
+            float halfW = halfH * (cam != null ? cam.aspect : 16f / 9f);
+            return s == PlayerSide.Left || s == PlayerSide.Right ? new Vector2(halfH, halfW) : new Vector2(halfW, halfH);
+        }
+
+        /// <summary>Panneau de score dans le coin à droite du joueur.</summary>
+        static Vector3 PanelPosFor(Vector2 ext) => new(ext.x - PanelHalfW - EdgePad, -(ext.y - PanelHalfH - EdgePad), -0.5f);
+
+        /// <summary>Replace le panneau, la carte malus et la boutique pour la place actuelle du joueur (après une rotation).</summary>
+        void LayoutSeat(PlayerView v)
+        {
+            v.ext = ExtFor(v.side);
+            v.panelPos = PanelPosFor(v.ext);
+            v.panelRoot.localPosition = v.panelPos;
+            v.badge.transform.localPosition = v.panelPos + BadgeOffset;
+            LayoutShop(v);
         }
 
         // --------------------------------------------------------------- place non inscrite
@@ -253,10 +282,11 @@ namespace TempOctopus
         /// </summary>
         void BuildPanel(PlayerView v)
         {
-            v.panelPos = new Vector3(v.ext.x - PanelHalfW - EdgePad, -(v.ext.y - PanelHalfH - EdgePad), -0.5f);
+            v.panelPos = PanelPosFor(v.ext);
             var root = new GameObject("Panel").transform;
             root.SetParent(v.root, false);
             root.localPosition = v.panelPos;
+            v.panelRoot = root;
 
             v.panelBg = Gfx.Quad("PanelBG", root, PanelTexture(false), new Vector2(PanelHalfW * 2f, PanelHalfH * 2f), Sort.Panel);
 
@@ -312,7 +342,7 @@ namespace TempOctopus
 
             // petite carte à côté du panneau quand un malus est actif (maquette Figma)
             v.badge = Gfx.Quad("MalusBadge", v.root, (Texture)null, new Vector2(0.78f, 0.78f * CardH / CardW), Sort.Badge);
-            v.badge.transform.localPosition = v.panelPos + new Vector3(-PanelHalfW - 0.55f, 0f, 0f);
+            v.badge.transform.localPosition = v.panelPos + BadgeOffset;
             v.badge.gameObject.SetActive(false);
         }
 
@@ -343,10 +373,10 @@ namespace TempOctopus
         }
 
         // --------------------------------------------------------------- niveaux & pieuvre
-        /// <summary>Pieuvre violette (débutant), orange (intermédiaire), rouge (avancé) + halo assorti.</summary>
+        /// <summary>Pieuvre violette (niveaux 1-2), orange (3-4), rouge (5) + halo assorti à chaque niveau.</summary>
         void ApplyLevelLook()
         {
-            int li = Mathf.Clamp(Level - 1, 0, 2);
+            int li = Theme.OctopusArt(Level);
             if (octoArt != null && octoTex[li] != null) octoArt.material.mainTexture = octoTex[li];
             if (levelGlow != null) levelGlow.material.color = Theme.WithAlpha(Theme.LevelGlow(Level), 0.32f);
         }

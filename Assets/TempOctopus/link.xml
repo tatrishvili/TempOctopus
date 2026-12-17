@@ -1,0 +1,10 @@
+<!--
+  Garde des classes du moteur que le build WebGL supprimerait (« Strip Engine Code »).
+  Gfx.cs crée des quads avec GameObject.CreatePrimitive, qui ajoute un MeshCollider :
+  sans ce fichier, la console WebGL affiche « Can't add component because class 'MeshCollider' doesn't exist! ».
+-->
+<linker>
+  <assembly fullname="UnityEngine.PhysicsModule">
+    <type fullname="UnityEngine.MeshCollider" preserve="all" />
+  </assembly>
+</linker>

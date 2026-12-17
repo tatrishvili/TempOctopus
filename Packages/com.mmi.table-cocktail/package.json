@@ -1,0 +1,12 @@
+{
+  "name": "com.mmi.table-cocktail",
+  "version": "1.0.0",
+  "displayName": "Table Cocktail Toolkit",
+  "description": "Boutons B0 à B11, joystick de façade, testeur de boutons et raccourci pour quitter, pour tous les jeux de la table cocktail MMI.",
+  "unity": "2022.3",
+  "dependencies": {
+    "com.unity.inputsystem": "1.7.0"
+  },
+  "keywords": ["table", "arcade", "input", "mmi"],
+  "author": { "name": "MMI Reims" }
+}

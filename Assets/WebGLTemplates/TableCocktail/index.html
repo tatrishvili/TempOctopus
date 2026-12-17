@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1, user-scalable=no">
+  <title>{{{ PRODUCT_NAME }}}</title>
+  <!-- Modèle WebGL plein écran pour la table cocktail MMI (lanceur table-cocktail-launcher). -->
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1b1630; cursor: none; }
+    #unity-canvas { display: block; width: 100%; height: 100%; background: #1b1630; outline: none; }
+    #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #b99cf5; font: 700 4vmin system-ui, sans-serif; letter-spacing: .05em; }
+    #bar { width: 40vmin; height: 1.2vmin; margin-top: 2vmin; border-radius: 1vmin; background: #2c1458; overflow: hidden; }
+    #fill { width: 0; height: 100%; background: #8b5cf6; transition: width .2s; }
+  </style>
+</head>
+<body>
+  <canvas id="unity-canvas" tabindex="-1"></canvas>
+  <div id="loading"><div>{{{ PRODUCT_NAME }}}<div id="bar"><div id="fill"></div></div></div></div>
+  <script>
+    var canvas = document.getElementById('unity-canvas');
+    var config = {
+      arguments: [],
+      dataUrl: "Build/{{{ DATA_FILENAME }}}",
+      frameworkUrl: "Build/{{{ FRAMEWORK_FILENAME }}}",
+#if USE_THREADS
+      workerUrl: "Build/{{{ WORKER_FILENAME }}}",
+#endif
+#if USE_WASM
+      codeUrl: "Build/{{{ CODE_FILENAME }}}",
+#endif
+#if SYMBOLS_FILENAME
+      symbolsUrl: "Build/{{{ SYMBOLS_FILENAME }}}",
+#endif
+      streamingAssetsUrl: "StreamingAssets",
+      companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
+      productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
+      productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
+      matchWebGLToCanvasSize: true,
+    };
+    var script = document.createElement('script');
+    script.src = "Build/{{{ LOADER_FILENAME }}}";
+    script.onload = function () {
+      createUnityInstance(canvas, config, function (p) {
+        document.getElementById('fill').style.width = (100 * p) + '%';
+      }).then(function (instance) {
+        window.unityInstance = instance;
+        document.getElementById('loading').remove();
+        canvas.focus();
+      }).catch(function (message) {
+        document.getElementById('loading').textContent = message;
+      });
+    };
+    document.body.appendChild(script);
+  </script>
+</body>
+</html>

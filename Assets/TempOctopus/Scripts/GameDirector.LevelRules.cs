@@ -5,19 +5,18 @@ namespace TempOctopus
 {
     /// <summary>
     /// Règle spéciale de chaque niveau (en plus de la vitesse, des malus et de la table qui tourne) :
-    ///  1. Double appui : 1er appui quand la bulle est sur la boule (il décide PARFAIT / BIEN), 2e appui sur le même
-    ///     bouton dans les doubleTapWindow secondes. Sans 2e appui à temps : RATÉ. La bulle reste posée sur la boule
-    ///     entre les deux. Bulle longue : double appui puis on garde le 2e appui enfoncé.
-    ///  2. Cœurs : 3 cœurs chacun, 3 RATÉ = 1 cœur perdu, plus de cœur = plus de bulles jusqu'à la fin du niveau
-    ///     (on garde ses points, on rejoue au niveau 3). Défi de la pieuvre, une fois par niveau, quand plus aucun
-    ///     joueur encore en jeu n'a tous ses cœurs : 10 s sans aucun RATÉ = +1 cœur.
-    ///  3. Bulle éclatée pour tous : un appui trop tôt / à vide fait éclater, chez tous les joueurs, la prochaine
-    ///     bulle de cette ligne. Pour les autres c'est juste une note perdue (pas un raté, combo gardé).
-    ///  4. Motif à mémoriser en fin de niveau : montré (bulles + son), décompte 4-3-2-1, puis rejoué à l'aveugle
-    ///     (bulles invisibles, mélodie muette). Bonus pour qui le rejoue en entier sans erreur.
-    ///  5. Rien de spécial pour l'instant (à décider après les tests).
+    ///  1. Découverte : 1 appui = 1 bulle, que des bulles simples, aucun texte à lire.
+    ///  2. Bulles longues + accords de 2 bulles (composés par MusicTrack).
+    ///  3. Cœurs : 3 cœurs chacun, 3 RATÉ = 1 cœur perdu, plus de cœur = plus de bulles jusqu'à la fin du niveau.
+    ///     Défi de la pieuvre, personnel : quand un joueur tombe à 1 cœur, la pieuvre le regarde (projecteur) et
+    ///     lui propose « 5 bulles dorées sans rater = +1 cœur ». Il accepte avec le bouton du milieu (5 s pour décider).
+    ///  4. Bulles fantômes (invisibles au milieu de la ligne) + accords de 3, et motif à mémoriser en fin de niveau.
+    ///  5. Colère de la pieuvre : des bulles changent de ligne en route, elle lance un malus gratuit au premier,
+    ///     points x2.
+    /// (L'ancienne règle « un appui raté fait éclater la bulle de tout le monde » est retirée : les joueurs
+    ///  s'en servaient pour s'embêter entre eux. Le double appui du niveau 1 est retiré aussi.)
     /// Un « RATÉ » (RegisterMiss) = bulle laissée passer, appui à vide ou trop tôt, bulle longue lâchée trop tôt,
-    /// sardine touchée, 2e appui manquant.
+    /// sardine touchée.
     /// </summary>
     public partial class GameDirector
     {
@@ -27,7 +26,7 @@ namespace TempOctopus
         [Tooltip("Niveau 2 : cœurs de chaque joueur.")]
         public int heartsPerPlayer = 3;
         [Tooltip("Niveau 2 : nombre de RATÉ qui font perdre un cœur.")]
-        public int missesPerHeart = 3;
+        public int missesPerHeart = 5;   // 5 bulles ratées = 1 cœur (les appuis à vide ne comptent pas)
         [Tooltip("Niveau 2 : durée du défi de la pieuvre (s).")]
         public float challengeDuration = 10f;
         [Tooltip("Niveau 2 : temps d'annonce du défi avant qu'il commence (s).")]
@@ -35,18 +34,19 @@ namespace TempOctopus
         [Tooltip("Niveau 4 : bonus pour qui rejoue tout le motif sans erreur.")]
         public int memoryPerfectBonus = 500;
 
-        bool DoubleTapLevel => Level == 1;
-        bool HeartsLevel => Level == 2;
-        bool SharedBurstLevel => Level == 3;
-        bool MemoryLevel => Level == 4;
+        bool DoubleTapLevel => false;   // retiré : 1 appui = 1 bulle partout
+        bool HeartsLevel => Level == 3;
+        // l'ancien motif joué à la fin du morceau du niveau 4 est remplacé par le jeu de mémoire
+        // « écoute la pieuvre et répète » entre les niveaux (GameDirector.Refonte.cs)
+        bool MemoryLevel => false;
 
         /// <summary>Règle affichée à l'intro du niveau (null : pas de règle, on affiche l'humeur de la pieuvre).</summary>
         static string LevelRule(int level) => level switch
         {
-            1 => "APPUIE 2 FOIS\nSUR CHAQUE BULLE !",
-            2 => "3 CŒURS · 3 RATÉS = 1 CŒUR EN MOINS\nPLUS DE CŒUR = OUT POUR CE NIVEAU",
-            3 => "UN APPUI RATÉ FAIT ÉCLATER\nLA BULLE DE TOUT LE MONDE !",
-            4 => "À LA FIN, RETIENS LE MOTIF\nET REJOUE-LE SANS LES BULLES !",
+            2 => "Bulle longue : garde le bouton appuyé.\nBulle à anneau ×2 : appuie 2 fois.",
+            3 => "3 cœurs chacun : 5 bulles ratées = 1 cœur en moins.\nÀ 1 cœur, la pieuvre te lance un défi.",
+            4 => "Attention aux bulles fantômes :\nelles disparaissent au milieu de la ligne !",
+            5 => "La pieuvre est en colère : des bulles\nchangent de ligne. Points ×2 !",
             _ => null
         };
 
@@ -60,10 +60,12 @@ namespace TempOctopus
         void ResetLevelRules()
         {
             pendingTaps.Clear();
-            challengeOn = challengeDone = false;
             memoryResolved = false;
             for (int p = 0; p < 4; p++)
             {
+                chalState[p] = ChalNone;
+                chalHits[p] = chalMarked[p] = 0;
+                missStreak[p] = 0;
                 knockedOut[p] = false;
                 hearts[p] = heartsPerPlayer;
                 heartMisses[p] = 0;
@@ -87,6 +89,7 @@ namespace TempOctopus
             UpdateDoubleTaps();
             UpdateChallenge();
             UpdateMemory();
+            UpdateMemoryDots();
         }
 
         /// <summary>Fin du niveau : les éliminés reviennent, les messages et le décompte disparaissent.</summary>
@@ -95,10 +98,11 @@ namespace TempOctopus
             pendingTaps.Clear();
             for (int p = 0; p < 4; p++)
             {
-                if (knockedOut[p]) { knockedOut[p] = false; SetSeatGreyed(p, false); }
+                if (knockedOut[p]) { knockedOut[p] = false; SetSeatGreyed(p, false); HideLostCard(p); }
                 if (joined[p]) SetJoinMessage(p, null);
             }
-            challengeOn = false;
+            for (int p = 0; p < 4; p++) { chalState[p] = ChalNone; HideChallenge(p); }
+            HideMemoryDots();
             if (!TurningNow) ShowCountdown(false);
             SetHeartsVisible(false);   // les cœurs n'existent que pendant le niveau 2
         }
@@ -112,13 +116,20 @@ namespace TempOctopus
         }
 
         /// <summary>Une erreur du joueur : compte pour les cœurs (niveau 2), le défi et le motif (niveau 4).</summary>
-        void RegisterMiss(int p)
+        void RegisterMiss(int p, bool emptyPress = false)
         {
             if (p < 0 || p >= 4 || !inGame[p]) return;
-            if (challengeOn && songTime >= challengeStart && challengeIn[p] && !challengeFailed[p])
-                challengeFailed[p] = true;
+            // défi : une bulle ratée remet le compteur à zéro (il faut 5 bulles de suite), sans annuler le défi
+            if (chalState[p] == ChalActive && !emptyPress && chalHits[p] > 0)
+            {
+                chalHits[p] = 0;
+                ShowChallengeProgress(p);
+                SpawnFloater(p, 1, "ENCORE ! 5 DE SUITE", Theme.Or);
+            }
             if (MemoryPlayWindow) memoryErrors[p]++;
-            if (!HeartsLevel || knockedOut[p]) return;
+            // 3 ratés de suite : la pieuvre se tourne vers lui et l'éclaire (projecteur)
+            if (++missStreak[p] >= 3 && state == State.Rhythm) { missStreak[p] = 0; Spotlight(p, "LA PIEUVRE T'A À L'ŒIL..."); }
+            if (!HeartsLevel || knockedOut[p] || emptyPress) return;   // seules les bulles ratées coûtent des cœurs
 
             heartMisses[p]++;
             if (heartMisses[p] >= missesPerHeart)
@@ -127,11 +138,13 @@ namespace TempOctopus
                 hearts[p] = Mathf.Max(0, hearts[p] - 1);
                 SpawnFloater(p, 1, hearts[p] > 0 ? "CŒUR PERDU !" : "PLUS DE CŒUR !", Theme.Corail);
                 if (hearts[p] == 0) KnockOut(p);
+                else if (hearts[p] == 1) OfferChallenge(p);   // plus qu'1 cœur : la pieuvre propose son défi
             }
             RefreshHearts(p);
         }
 
         // ================================================================ niveau 1 : double appui
+        const float DoubleTapBubbleWindow = 0.5f;   // temps pour le 2e appui d'une bulle à anneau
         class PendingTap { public InkBubble bubble; public int player, lane; public float at; public bool perfect; }
         readonly List<PendingTap> pendingTaps = new();
 
@@ -141,7 +154,8 @@ namespace TempOctopus
             b.pinned = true;
             pendingTaps.Add(new PendingTap { bubble = b, player = player, lane = lane, at = songTime, perfect = perfect });
             FlashTarget(player, lane);
-            SpawnFloater(player, lane, "ENCORE !", Theme.Lila);
+            if (b.doubleTapFx != null) b.doubleTapFx.SetActive(false);   // l'anneau se brise
+            SpawnFloater(player, lane, "×2 !", Theme.Or);
         }
 
         /// <summary>2e appui : s'il y a un 1er appui en attente sur cette ligne, la note est validée (points du 1er appui).</summary>
@@ -168,7 +182,7 @@ namespace TempOctopus
             for (int i = pendingTaps.Count - 1; i >= 0; i--)
             {
                 var pt = pendingTaps[i];
-                if (songTime - pt.at <= doubleTapWindow) continue;
+                if (songTime - pt.at <= (pt.bubble != null && pt.bubble.doubleTap ? DoubleTapBubbleWindow : doubleTapWindow)) continue;
                 pendingTaps.RemoveAt(i);
                 if (pt.bubble != null && !pt.bubble.Bursting) pt.bubble.Burst();
                 comboCount[pt.player] = 0;
@@ -232,85 +246,88 @@ namespace TempOctopus
             foreach (var b in new List<InkBubble>(active)) if (b != null && b.player == p && !b.Bursting) b.Burst();
             pendingTaps.RemoveAll(t => t.player == p);
             SetSeatGreyed(p, true);
-            SetJoinMessage(p, "PLUS DE CŒUR ! TU REVIENS AU NIVEAU SUIVANT");
+            SetJoinMessage(p, "");
+            ShowLostCard(p);   // message clair devant lui jusqu'à la fin du niveau
             views[p].heartsRoot.gameObject.SetActive(true);   // les cœurs vides restent visibles
             Debug.Log($"[TempOctopus] {Playfield.ShortName(Sides[p])} n'a plus de cœur (niveau {Level}).");
         }
 
-        bool challengeOn, challengeDone;
-        float challengeStart, challengeEnd;
-        readonly bool[] challengeIn = new bool[4], challengeFailed = new bool[4];
-        int challengeShownSecond = -1;
+        // ---------------------------------------------------------------- défi de la pieuvre (personnel)
+        const int ChalNone = 0, ChalOffered = 1, ChalActive = 2, ChalDone = 3;
+        const int ChalGoal = 5;              // bulles dorées à attraper
+        const float ChalOfferTime = 5f;      // temps pour accepter (s)
+        readonly int[] chalState = new int[4], chalHits = new int[4], chalMarked = new int[4];
+        readonly float[] chalOfferedAt = new float[4];
+        readonly int[] missStreak = new int[4];
 
-        /// <summary>
-        /// Défi de la pieuvre : se lance (une fois par niveau) dès que plus aucun joueur en jeu n'a tous ses cœurs,
-        /// s'il reste assez de bulles et qu'aucune rotation de table ne tombe pendant.
-        /// </summary>
+        /// <summary>Plus qu'un cœur : projecteur sur lui, cœur sur la tête de la pieuvre, pop-up « accepte le défi ».</summary>
+        void OfferChallenge(int p)
+        {
+            if (!HeartsLevel || chalState[p] != ChalNone || !Playing(p) || state != State.Rhythm) return;
+            // pas assez de bulles avant la fin du niveau : pas de défi
+            if (NotesBetween(songTime + 1f, lastHitTime) < ChalGoal + 2) return;
+            chalState[p] = ChalOffered;
+            chalOfferedAt[p] = songTime;
+            Spotlight(p, null);
+            ShowChallengePopup(p, "Défi de la pieuvre !", $"Attrape {ChalGoal} bulles de suite\net gagne +1 cœur",
+                               "Appuie au milieu pour accepter");
+            Debug.Log($"[TempOctopus] Défi proposé à {Playfield.ShortName(Sides[p])} (1 cœur).");
+        }
+
+        /// <summary>Bouton du milieu pendant l'offre : le défi commence (l'appui ne compte pas comme un coup).</summary>
+        bool TryAcceptChallenge(int p)
+        {
+            if (chalState[p] != ChalOffered) return false;
+            chalState[p] = ChalActive;
+            chalHits[p] = chalMarked[p] = 0;
+            ShowChallengePopup(p, null, null, null);
+            ShowChallengeProgress(p);
+            SpawnFloater(p, 1, "DÉFI ACCEPTÉ !", Theme.Or);
+            return true;
+        }
+
+        /// <summary>Une bulle dorée attrapée.</summary>
+        void ChallengeHit(int p)
+        {
+            if (chalState[p] != ChalActive) return;
+            chalHits[p]++;
+            ShowChallengeProgress(p);
+            if (chalHits[p] < ChalGoal) return;
+            chalState[p] = ChalDone;
+            hearts[p] = Mathf.Min(heartsPerPlayer, hearts[p] + 1);
+            heartMisses[p] = 0;
+            RefreshHearts(p);
+            HeartFlyTo(p);   // le cœur quitte la tête de la pieuvre et rejoint ses cœurs
+            SpawnFloater(p, 1, "DÉFI RÉUSSI ! +1 CŒUR", Theme.Or);
+            HideChallenge(p);
+        }
+
+        void ChallengeFailed(int p)
+        {
+            chalState[p] = ChalDone;
+            foreach (var b in active) if (b != null && b.player == p) b.golden = false;
+            SpawnFloater(p, 1, "DÉFI RATÉ...", Theme.Corail);
+            HideChallenge(p);
+        }
+
+        /// <summary>Offre expirée sans réponse : rien de perdu, pas de défi.</summary>
         void UpdateChallenge()
         {
-            if (!HeartsLevel || challengeDone) return;
-            if (!challengeOn)
-            {
-                bool any = false;
-                for (int p = 0; p < 4; p++)
-                {
-                    if (!Playing(p)) continue;
-                    any = true;
-                    if (hearts[p] >= heartsPerPlayer) return;   // quelqu'un a encore tous ses cœurs
-                }
-                if (!any) return;
-                float start = songTime + challengeAnnounce, end = start + challengeDuration;
-                if (lastHitTime < end) { challengeDone = true; return; }        // plus assez de bulles : pas de défi
-                if (TurningNow || TurnOverlaps(songTime, end + 0.5f)) return;   // on attend la fin de la rotation
-                if (NotesBetween(start, end) < 5) return;                       // trop peu de bulles pendant : on attend
-
-                challengeOn = true;
-                challengeStart = start;
-                challengeEnd = end;
-                challengeShownSecond = -1;
-                for (int p = 0; p < 4; p++) { challengeIn[p] = Playing(p); challengeFailed[p] = false; }
-                ShowBanner("DÉFI DE LA PIEUVRE !", $"{Mathf.RoundToInt(challengeDuration)} S SANS RATER\n= +1 CŒUR");
-                Debug.Log($"[TempOctopus] Défi de la pieuvre (niveau {Level}).");
-                return;
-            }
-
-            if (songTime < challengeStart) return;   // annonce
-            if (songTime < challengeEnd)
-            {
-                int left = Mathf.CeilToInt(challengeEnd - songTime);
-                if (left == challengeShownSecond) { RefreshChallengeFailures(); return; }
-                if (challengeShownSecond < 0) HideBanner();   // le défi commence : la bannière ne doit pas cacher les bulles
-                challengeShownSecond = left;
-                for (int p = 0; p < 4; p++)
-                    if (challengeIn[p] && Playing(p))
-                        SetJoinMessage(p, challengeFailed[p] ? "DÉFI RATÉ... CONTINUE QUAND MÊME !" : $"DÉFI : ENCORE {left} S SANS RATER !");
-                return;
-            }
-
-            // fin du défi
-            challengeOn = false;
-            challengeDone = true;
+            if (!HeartsLevel) return;
             for (int p = 0; p < 4; p++)
             {
-                if (!challengeIn[p] || !Playing(p)) continue;
-                SetJoinMessage(p, null);
-                if (!challengeFailed[p])
+                if (chalState[p] == ChalOffered)
                 {
-                    hearts[p] = Mathf.Min(heartsPerPlayer, hearts[p] + 1);
-                    RefreshHearts(p);
-                    SpawnFloater(p, 1, "DÉFI RÉUSSI ! +1 CŒUR", Theme.Or);
+                    float left = ChalOfferTime - (songTime - chalOfferedAt[p]);
+                    if (left <= 0f || !Playing(p)) { chalState[p] = ChalDone; HideChallenge(p); continue; }
+                    UpdateChallengeTimer(p, left / ChalOfferTime);
                 }
-                else SpawnFloater(p, 1, "DÉFI RATÉ", Theme.Corail);
+                else if (chalState[p] == ChalActive && !Playing(p)) { chalState[p] = ChalDone; HideChallenge(p); }
             }
         }
 
-        /// <summary>Un joueur vient de rater pendant le défi : son message change tout de suite.</summary>
-        void RefreshChallengeFailures()
-        {
-            for (int p = 0; p < 4; p++)
-                if (challengeIn[p] && Playing(p) && challengeFailed[p] && views[p].joinPrompt.text.StartsWith("DÉFI :"))
-                    SetJoinMessage(p, "DÉFI RATÉ... CONTINUE QUAND MÊME !");
-        }
+        /// <summary>Le défi est-il en cours pour ce joueur et faut-il encore dorer des bulles ?</summary>
+        bool NeedsGolden(int p) => chalState[p] == ChalActive;   // toutes ses bulles sont dorées pendant le défi
 
         int NotesBetween(float from, float to)
         {
@@ -329,32 +346,6 @@ namespace TempOctopus
                 if (a < to && b > from) return true;
             }
             return false;
-        }
-
-        // ================================================================ niveau 3 : bulle éclatée pour tous
-        /// <summary>
-        /// Appui raté : la prochaine bulle de cette ligne éclate chez tout le monde en même temps
-        /// (celle du joueur qui a raté d'abord ; sinon la prochaine déjà partie chez quelqu'un).
-        /// </summary>
-        void BurstForEveryone(int player, int lane)
-        {
-            float target = float.MaxValue;
-            foreach (var b in active)
-                if (b != null && !b.resolved && !b.fake && b.Launched && b.player == player && b.lane == lane && b.hitTime > songTime)
-                    target = Mathf.Min(target, b.hitTime);
-            if (target == float.MaxValue)
-                foreach (var b in active)
-                    if (b != null && !b.resolved && !b.fake && b.Launched && b.lane == lane && b.hitTime > songTime)
-                        target = Mathf.Min(target, b.hitTime);
-            if (target == float.MaxValue) return;
-
-            string culprit = Playfield.ShortName(Sides[player]);
-            foreach (var b in new List<InkBubble>(active))
-            {
-                if (b == null || b.resolved || b.fake || b.lane != lane || Mathf.Abs(b.hitTime - target) > 0.01f) continue;
-                b.Burst();
-                if (b.player != player) SpawnFloater(b.player, lane, $"ÉCLATÉE PAR {culprit}", Theme.Corail);
-            }
         }
 
         // ================================================================ niveau 4 : motif à mémoriser

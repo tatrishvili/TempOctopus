@@ -14,8 +14,9 @@ namespace TempOctopus
         static class Sort
         {
             public const int Background = 0, LevelGlow = 1, Lines = 2, Targets = 3, TargetGlow = 4, Octopus = 5,
-                             Bubble = 6, Ink = 7, LaneNumber = 8, Floater = 9, Panel = 10, PanelText = 11,
-                             Badge = 12, Banner = 13, Card = 14, CardText = 15;
+                             Bubble = 6, Ink = 7, Spot = 8, LaneNumber = 9, Floater = 10, Panel = 11, PanelText = 12,
+                             Badge = 13, Banner = 14, Card = 15, CardText = 16,
+                             Overlay = 17, OverlayArt = 18, OverlayText = 19;
         }
 
         /// <summary>
@@ -40,6 +41,7 @@ namespace TempOctopus
             public readonly MeshRenderer[] glow = new MeshRenderer[3];
             public readonly TextMesh[] laneNum = new TextMesh[3];
             public readonly float[] flash = new float[3];
+            public readonly Color[] flashColor = new Color[3];   // couleur d'allumage imposée (mémoire), alpha 0 = couleur du joueur
             public Vector3 ringScale;
             public MeshRenderer ink;
 
@@ -49,7 +51,7 @@ namespace TempOctopus
             public bool greyed;
             public Vector3 panelPos;
             public Transform panelRoot;
-            public MeshRenderer panelBg;
+            public MeshRenderer panelBg, coinIcon;
             public MeshRenderer badge;
 
             // niveau 2 : cœurs au-dessus du panneau
@@ -65,6 +67,15 @@ namespace TempOctopus
             public readonly GameObject[] cardKey = new GameObject[3];
             public readonly MeshRenderer[] tile = new MeshRenderer[3];
             public readonly TextMesh[] tileText = new TextMesh[3];
+            public readonly MeshRenderer[] tileArt = new MeshRenderer[3];   // personnage visé (icône)
+            public MeshRenderer readBar, readBarBg;                          // temps de lecture avant de pouvoir choisir
+
+            // refonte : animations des malus, défi, mémoire
+            public MeshRenderer inkJet, jelly, bolt, wave, streams;
+            public Texture2D ringTex, ringFillTex;
+            public Vector3 inkBase, inkScale;
+            public Texture2D normalBubbleTex, normalRingTex, normalRingFillTex;   // mode normal (le mode Noël les remplace)
+            public Color ringTint;                                               // couleur du contour des cibles
 
             public bool SideSeat => side == PlayerSide.Left || side == PlayerSide.Right;
             /// <summary>Distance du centre où commence la rangée de cartes (les côtés ont plus de place).</summary>
@@ -72,15 +83,17 @@ namespace TempOctopus
         }
 
         readonly PlayerView[] views = new PlayerView[4];
-        MeshRenderer octoArt, levelGlow;
-        readonly Texture2D[] octoTex = new Texture2D[3];
+        MeshRenderer octoArt, levelGlow, bgQuad;
+        readonly Texture2D[] octoTex = new Texture2D[5];      // pieuvre de chaque niveau (maquette Figma)
+        readonly Texture2D[] levelBg = new Texture2D[5];      // fond de chaque niveau (maquette Figma)
         Texture2D sardineTex;
         float octoAngle, octoTargetAngle;
         [Tooltip("Vitesse (°/s) à laquelle la pieuvre se tourne vers le joueur qui vient de rater.")]
         public float octopusTurnSpeed = 35f;
 
-        const float PanelHalfW = 1.6f, PanelHalfH = 0.85f, EdgePad = 0.15f;
-        public const float CardW = 1.7f, CardH = 1.7f * 535f / 347f; // ratio des cartes du site (347 x 535)
+        const float PanelHalfW = 1.6f, PanelHalfH = 0.85f, EdgePad = 0.12f;
+        const float PanelScale = 1.28f;   // coquillages plus grands, comme sur la maquette Figma
+        public const float CardW = 1.75f, CardH = 1.75f * 535f / 347f; // ratio des cartes du site (347 x 535)
 
         // --------------------------------------------------------------- setup
         void SetupCamera()
@@ -100,11 +113,12 @@ namespace TempOctopus
             float halfW = halfH * (cam != null ? cam.aspect : 16f / 9f);
 
             // fond (style des cartes malus) + halo de couleur du niveau derrière la pieuvre
-            var bg = Gfx.Load(boardBackground);
+            for (int i = 0; i < 5; i++) levelBg[i] = Gfx.Load($"Refonte/fond-niveau-{i + 1}");
+            var bg = levelBg[0] != null ? levelBg[0] : Gfx.Load(boardBackground);
             if (bg != null)
             {
-                var q = Gfx.Quad("Background", transform, bg, new Vector2(halfW * 2f, halfH * 2f), Sort.Background);
-                q.transform.localPosition = new Vector3(0f, 0f, 2f);
+                bgQuad = Gfx.Quad("Background", transform, bg, new Vector2(halfW * 2f, halfH * 2f), Sort.Background);
+                bgQuad.transform.localPosition = new Vector3(0f, 0f, 2f);
             }
             levelGlow = Gfx.Quad("LevelGlow", transform, Gfx.Glow(), new Vector2(7.5f, 7.5f), Sort.LevelGlow,
                                  Theme.WithAlpha(Theme.Violet, 0.3f));
@@ -114,6 +128,7 @@ namespace TempOctopus
             sardineTex = Gfx.Note(Theme.Sardine); // fausse bulle : argentée, comme un poisson
 
             foreach (var s in Sides) BuildPlayer(s, halfW, halfH);
+            InitRefonte();
             BuildTurnCountdown();
             ApplyLevelLook();
         }
@@ -121,7 +136,10 @@ namespace TempOctopus
         void BuildOctopus()
         {
             // pieuvre vue du dessus (maquette Figma « Pieuvre violette vue du dessus ») : violette, orange, rouge
-            for (int i = 0; i < 3; i++) octoTex[i] = Gfx.Load($"Octopus/pieuvre-dessus-{i + 1}");
+            // une pieuvre par niveau : violette, orange, bleue, dorée, rouge (maquette Figma « Pour Claude »)
+            for (int i = 0; i < 5; i++) octoTex[i] = Gfx.Load($"Refonte/octo-{i + 1}");
+            if (octoTex[0] == null) for (int i = 0; i < 3; i++) octoTex[i] = Gfx.Load($"Octopus/pieuvre-dessus-{i + 1}");
+            else octopusWidth = 2.5f;
             if (!useWebsiteOctopus || octoTex[0] == null)
             {
                 if (octopus == null) Debug.LogWarning("[TempOctopus] Aucune pieuvre : ni modèle 3D branché, ni illustration trouvée.");
@@ -158,7 +176,10 @@ namespace TempOctopus
             v.root = new GameObject($"Player_{s}").transform;
             v.root.SetParent(transform, false);
             v.root.localRotation = Quaternion.Euler(0f, 0f, Playfield.ZRotation(s));
-            v.bubbleTex = Gfx.Note(v.color);
+            // bulles et cibles de la maquette : chaque joueur a sa forme de bulle, la cible en est le contour
+            v.bubbleTex = Gfx.Load("Refonte/bulle-" + Playfield.BubbleKey(s)) ?? Gfx.Note(v.color);
+            v.ringTex = Gfx.Load("Refonte/cible-" + Playfield.BubbleKey(s));
+            v.ringFillTex = Gfx.Load("Refonte/cible-plein-" + Playfield.BubbleKey(s));
             v.trailTex = Gfx.RoundedRect(64, 256, 30f, Theme.WithAlpha(v.color, 0.45f), Theme.WithAlpha(v.light, 0.95f), 4f);
             views[v.index] = v;
 
@@ -172,7 +193,7 @@ namespace TempOctopus
         }
 
         // --------------------------------------------------------------- mise en page selon la place
-        static readonly Vector3 BadgeOffset = new(-PanelHalfW - 0.55f, 0f, 0f);
+        static readonly Vector3 BadgeOffset = new(-PanelHalfW * PanelScale - 0.55f, 0f, 0f);
 
         /// <summary>Demi-étendue de l'écran vue depuis une place (les côtés voient l'écran « en hauteur »).</summary>
         Vector2 ExtFor(PlayerSide s)
@@ -183,7 +204,7 @@ namespace TempOctopus
         }
 
         /// <summary>Panneau de score dans le coin à droite du joueur.</summary>
-        static Vector3 PanelPosFor(Vector2 ext) => new(ext.x - PanelHalfW - EdgePad, -(ext.y - PanelHalfH - EdgePad), -0.5f);
+        static Vector3 PanelPosFor(Vector2 ext) => new(ext.x - PanelHalfW * PanelScale - EdgePad, -(ext.y - PanelHalfH * PanelScale - EdgePad), -0.5f);
 
         /// <summary>Replace le panneau, la carte malus et la boutique pour la place actuelle du joueur (après une rotation).</summary>
         void LayoutSeat(PlayerView v)
@@ -224,10 +245,10 @@ namespace TempOctopus
                 block.SetFloat(GreyId, greyed ? 1f : 0f);
                 r.SetPropertyBlock(block);
             }
-            v.nameLabel.color = greyed ? GreyText : v.light;
+            v.nameLabel.color = greyed ? GreyText : Theme.Blanc;
             v.score.color = greyed ? GreyText : Theme.Blanc;
-            v.combo.color = greyed ? GreyText : Theme.Lila;
-            v.coinsLine.color = greyed ? GreyText : Theme.Or;
+            v.combo.color = greyed ? GreyText : Theme.Blanc;
+            v.coinsLine.color = greyed ? GreyText : Theme.Blanc;
             v.joinPrompt.text = JoinPromptText;
             v.joinPrompt.gameObject.SetActive(greyed);
         }
@@ -256,22 +277,28 @@ namespace TempOctopus
         void BuildLanes(PlayerView v)
         {
             // style maquette : lignes très fines et discrètes qui s'estompent aux deux bouts, cibles = simples cercles
-            var ringTex = Gfx.Ring(v.color, 5f, 0.015f);
-            var lineCol = Theme.WithAlpha(Color.Lerp(Color.white, v.color, 0.3f), 0.2f); // léger (bords doux : la ligne paraît fine)
+            bool shaped = v.ringTex != null;
+            Texture ringTex = shaped ? v.ringTex : Gfx.Ring(v.color, 5f, 0.015f);
+            var lineCol = Theme.WithAlpha(v.color, 0.85f);   // maquette Figma : 3 lignes de la couleur du joueur
             float lineStart = spawnDist + 0.2f;            // petit espace après le cercle de la pieuvre
             float lineLen = v.end - lineStart;
             for (int lane = 0; lane < 3; lane++)
             {
-                var line = Gfx.Quad($"Guide_{lane}", v.root, Gfx.FadeLine(), new Vector2(0.07f, lineLen), Sort.Lines, lineCol);
+                var line = Gfx.Quad($"Guide_{lane}", v.root, Gfx.FadeLine(), new Vector2(0.06f, lineLen), Sort.Lines, lineCol);
                 line.transform.localPosition = LaneLocal(lane, lineStart + lineLen * 0.5f, 0.1f);
 
                 // boule fixe (cible) + halo d'allumage
-                var ring = Gfx.Quad($"Target_{lane}", v.root, ringTex, Vector2.one * bubbleSize * 1.12f, Sort.Targets);
+                var ring = Gfx.Quad($"Target_{lane}", v.root, ringTex, Vector2.one * bubbleSize * (shaped ? 1.18f : 1.12f), Sort.Targets,
+                                    shaped ? v.light : (Color?)null);
                 ring.transform.localPosition = LaneLocal(lane, v.hit, 0f);
                 v.ring[lane] = ring;
                 v.target[lane] = ring.transform;
                 v.ringScale = ring.transform.localScale;
-                var glow = Gfx.Quad($"TargetGlow_{lane}", v.root, Gfx.Glow(), Vector2.one * 1.9f, Sort.TargetGlow, Theme.WithAlpha(v.light, 0f));
+                // allumage : le contour se remplit de la couleur du joueur (+ halo doux)
+                var glow = shaped
+                    ? Gfx.Quad($"TargetGlow_{lane}", v.root, v.ringFillTex, Vector2.one * bubbleSize * 1.18f, Sort.TargetGlow, Theme.WithAlpha(v.light, 0f))
+                    : Gfx.Quad($"TargetGlow_{lane}", v.root, Gfx.Glow(), Vector2.one * 1.9f, Sort.TargetGlow, Theme.WithAlpha(v.light, 0f));
+                ring.transform.localRotation = Quaternion.identity;
                 glow.transform.localPosition = LaneLocal(lane, v.hit, -0.05f);
                 v.glow[lane] = glow;
 
@@ -293,28 +320,45 @@ namespace TempOctopus
             var root = new GameObject("Panel").transform;
             root.SetParent(v.root, false);
             root.localPosition = v.panelPos;
+            root.localScale = Vector3.one * PanelScale;
             v.panelRoot = root;
 
-            v.panelBg = Gfx.Quad("PanelBG", root, PanelTexture(false), new Vector2(PanelHalfW * 2f, PanelHalfH * 2f), Sort.Panel);
+            // coquillage coloré de la maquette Figma (repli : l'ancien panneau sombre)
+            var shell = Gfx.Load(Playfield.ShellImage(v.side));
+            if (shell != null)
+            {
+                // tout le coquillage reste dans l'écran : il tient dans le cadre du panneau, légèrement penché
+                float h = PanelHalfH * 2f + 0.25f, w = h * shell.width / shell.height;
+                if (w > PanelHalfW * 2f + 0.1f) { w = PanelHalfW * 2f + 0.1f; h = w * shell.height / shell.width; }
+                v.panelBg = Gfx.Quad("PanelShell", root, shell, new Vector2(w, h), Sort.Panel);
+                v.panelBg.transform.localPosition = new Vector3(0f, 0.1f, 0f);
+            }
+            else v.panelBg = Gfx.Quad("PanelBG", root, PanelTexture(false), new Vector2(PanelHalfW * 2f, PanelHalfH * 2f), Sort.Panel);
 
-            // personnage de la place, en haut à droite du panneau (au-dessus du fond, sous les textes)
+            // icône blanche du personnage, à droite (comme le crabe de la maquette)
             var art = Gfx.Load(Playfield.CharacterImage(v.side));
             if (art != null)
             {
-                const float box = 1.05f;
+                const float box = 0.95f;
                 float aspect = art.width / (float)art.height;
                 var size = aspect >= 1f ? new Vector2(box, box / aspect) : new Vector2(box * aspect, box);
-                var portrait = Gfx.Quad("Character", root, art, size, Sort.Panel);
-                portrait.transform.localPosition = new Vector3(PanelHalfW - 0.62f, 0.18f, -0.01f);
+                var portrait = Gfx.Quad("Character", root, art, size, Sort.PanelText);
+                portrait.transform.localPosition = new Vector3(0.88f, 0.12f, -0.01f);
             }
 
-            const float x = -1.38f;
-            var title = Gfx.Label("Title", root, new Vector3(x, 0.56f, 0f), Theme.Body, 0.22f, v.light, Sort.PanelText, TextAnchor.MiddleLeft);
+            // nom, score, combo et pièces à gauche, centrés (comme la maquette)
+            // colonne de textes centrée dans la partie gauche du coquillage (maquette : nom, gros score, combo | pièces)
+            const float x = -0.42f;
+            var title = Gfx.Label("Title", root, new Vector3(x, 0.66f, 0f), Theme.Title, 0.17f, Theme.Blanc, Sort.PanelText);
             title.text = Playfield.CharacterName(v.side);
             v.nameLabel = title;
-            v.score = Gfx.Label("Score", root, new Vector3(x, 0.08f, 0f), Theme.Title, 0.6f, Theme.Blanc, Sort.PanelText, TextAnchor.MiddleLeft);
-            v.combo = Gfx.Label("Combo", root, new Vector3(x, -0.5f, 0f), Theme.Body, 0.18f, Theme.Lila, Sort.PanelText, TextAnchor.MiddleLeft);
-            v.coinsLine = Gfx.Label("Coins", root, new Vector3(-x, -0.6f, 0f), Theme.Bold, 0.24f, Theme.Or, Sort.PanelText, TextAnchor.MiddleRight);
+            v.score = Gfx.Label("Score", root, new Vector3(x, 0.24f, 0f), Theme.Title, 0.5f, Theme.Blanc, Sort.PanelText);
+            v.combo = Gfx.Label("Combo", root, new Vector3(x - 0.36f, -0.3f, 0f), Theme.Bold, 0.13f, Theme.Blanc, Sort.PanelText);
+            v.coinsLine = Gfx.Label("Coins", root, new Vector3(x + 0.4f, -0.3f, 0f), Theme.Bold, 0.13f, Theme.Blanc, Sort.PanelText);
+            // coquillage nacré = pièces (maquette Figma), devant le nombre de pièces
+            var coinTex = Gfx.Load("Refonte/piece");
+            if (coinTex != null)
+                v.coinIcon = Gfx.Quad("CoinIcon", root, coinTex, new Vector2(0.2f, 0.2f * coinTex.height / coinTex.width), Sort.PanelText);
             RefreshPanel(v.index);
         }
 
@@ -326,7 +370,9 @@ namespace TempOctopus
         void SetPanelWinner(int player, bool winner)
         {
             var v = views[player];
-            if (v?.panelBg != null) v.panelBg.material.mainTexture = PanelTexture(winner);
+            if (v?.panelBg == null) return;
+            if (v.panelBg.name == "PanelShell") v.panelBg.material.color = winner ? new Color(1f, 0.92f, 0.6f) : Color.white;   // coquillage doré
+            else v.panelBg.material.mainTexture = PanelTexture(winner);
         }
 
         void RefreshPanel(int player)
@@ -334,16 +380,27 @@ namespace TempOctopus
             var v = views[player];
             if (v == null || v.score == null) return;
             v.score.text = Thousands(playerScore[player]);
+            // le score rétrécit quand il s'allonge, pour ne jamais passer sous l'icône du personnage
+            int len = v.score.text.Length;
+            v.score.characterSize = (len <= 3 ? 0.5f : len <= 5 ? 0.38f : 0.31f) / 9.6f;
             int mult = PerfectMultiplier(player);
-            v.combo.text = comboCount[player] + " COMBO" + (mult > 1 ? $" · x{mult}" : "");
-            v.coinsLine.text = coins[player] + " PIÈCES";
+            v.combo.text = comboCount[player] + (mult > 1 ? $" x{mult}" : "") + "\nCOMBO";
+            v.coinsLine.text = coins[player] + "\nPIÈCES";
+            if (v.coinIcon != null)   // le coquillage nacré se colle à gauche du nombre de pièces
+            {
+                var c = v.coinsLine.transform.localPosition;
+                v.coinIcon.transform.localPosition = new Vector3(c.x - 0.08f - 0.045f * coins[player].ToString().Length, c.y + 0.075f, -0.01f);
+            }
         }
 
         void BuildEffects(PlayerView v)
         {
             // Encre noire : nuage qui couvre la moitié de la piste côté pieuvre
             float near = spawnDist - 0.25f, far = spawnDist + (v.hit - spawnDist) * 0.55f;
-            v.ink = Gfx.Quad("InkCloud", v.root, Gfx.InkCloud(), new Vector2(2f * (laneSpacing + 0.75f), far - near + 0.6f), Sort.Ink, new Color(1, 1, 1, 0f));
+            var splash = Gfx.Load("Refonte/encre-splash");
+            v.ink = splash != null
+                ? Gfx.Quad("InkCloud", v.root, splash, new Vector2(2f * (laneSpacing + 0.9f), 2f * (laneSpacing + 0.9f) * splash.height / splash.width), Sort.Ink, new Color(1, 1, 1, 0f))
+                : Gfx.Quad("InkCloud", v.root, Gfx.InkCloud(), new Vector2(2f * (laneSpacing + 0.75f), far - near + 0.6f), Sort.Ink, new Color(1, 1, 1, 0f));
             v.ink.transform.localPosition = new Vector3(0f, -(near + far) * 0.5f, -0.4f);
             v.ink.gameObject.SetActive(false);
 
@@ -383,9 +440,11 @@ namespace TempOctopus
         /// <summary>Pieuvre violette (niveaux 1-2), orange (3-4), rouge (5) + halo assorti à chaque niveau.</summary>
         void ApplyLevelLook()
         {
-            int li = Theme.OctopusArt(Level);
+            int li = octoTex[3] != null ? Level - 1 : Theme.OctopusArt(Level);
             if (octoArt != null && octoTex[li] != null) octoArt.material.mainTexture = octoTex[li];
-            if (levelGlow != null) levelGlow.material.color = Theme.WithAlpha(Theme.LevelGlow(Level), 0.32f);
+            if (bgQuad != null && levelBg[Level - 1] != null) bgQuad.material.mainTexture = levelBg[Level - 1];
+            ApplyModeLook();   // mode Noël : fond, pieuvre au bonnet, boules / cadeaux / sapins
+            if (levelGlow != null) levelGlow.material.color = Theme.WithAlpha(Theme.LevelGlow(Level), 0.22f);
         }
 
         /// <summary>La pieuvre se tourne doucement vers le joueur qui vient de rater.</summary>
@@ -397,7 +456,7 @@ namespace TempOctopus
             octoAngle = Mathf.MoveTowardsAngle(octoAngle, octoTargetAngle, octopusTurnSpeed * Time.deltaTime);
             float sway = 3f * Mathf.Sin(Time.time * 0.8f); // léger balancement, comme dans l'eau
             octoArt.transform.localRotation = Quaternion.Euler(0f, 0f, octoAngle + sway);
-            float breathe = 1f + 0.025f * Mathf.Sin(Time.time * 2.2f);
+            float breathe = (1f + 0.025f * Mathf.Sin(Time.time * 2.2f)) * OctoPuff;   // se gonfle quand elle lance un malus
             float h = octopusWidth * octoArt.material.mainTexture.height / (float)octoArt.material.mainTexture.width;
             octoArt.transform.localScale = new Vector3(octopusWidth * breathe, h * breathe, 1f);
         }
@@ -434,7 +493,7 @@ namespace TempOctopus
         /// <summary>glow = 1 -> boule pleinement allumée (halo + grossie), 0 -> état de base.</summary>
         void ApplyFlashVisual(PlayerView v, int l, float glow)
         {
-            v.glow[l].material.color = Theme.WithAlpha(v.light, 0.95f * glow);
+            v.glow[l].material.color = Theme.WithAlpha(v.flashColor[l].a > 0f ? v.flashColor[l] : v.light, (v.ringTex != null ? 0.7f : 0.95f) * glow);
             v.target[l].localScale = Vector3.Lerp(v.ringScale, v.ringScale * 1.35f, glow);
         }
 

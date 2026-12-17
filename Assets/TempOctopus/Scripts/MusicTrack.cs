@@ -94,10 +94,11 @@ namespace TempOctopus
                 bassRoot = new[] { 48, 45, 41, 43 },
                 chords = new[] { new[] { 60, 64, 67 }, new[] { 57, 60, 64 }, new[] { 57, 60, 65 }, new[] { 55, 59, 62 } },
                 scale = new[] { 72, 74, 76, 79, 81, 84, 86, 88 }, // pentatonique de do
+                // niveau 1 = découverte : bulles simples et quelques bulles longues, pas d'accord
                 cellsA = new[] { "x...x.x.", "x---x.x.", "x.x.x---", "x...x---", "x.x.x...", "x-----x." },
-                cellsB = new[] { "x.x.x...", "x---x---", "x.x.xx..", "x...x.x." },
+                cellsB = new[] { "x.x.x...", "x---x---", "x.x.x.x.", "x...x.x." },
                 endCell = "x.x.x---", tonic = 5,
-                chordChance = 0.08f, tripleShare = 0.2f,
+                chordChance = 0f, tripleShare = 0f,
                 kick = "x.......x.......",
                 clap = "....o.......o...",
                 hat  = "x.o.x.o.x.o.x.o.",
@@ -115,7 +116,7 @@ namespace TempOctopus
                 cellsA = new[] { "x..x..x.", "x..x....", "x..x.x--", "x--x..x.", ".x.x....", "x..x...x" },
                 cellsB = new[] { "x.xx..x.", ".xx.x...", "x----.x.", "x..xx..." },
                 endCell = "x..x.x--", tonic = 5,
-                chordChance = 0.12f, tripleShare = 0.3f,
+                chordChance = 0.12f, tripleShare = 0f,   // niveau 2 : accords de 2 bulles seulement (3 au niveau 4)
                 kick = "x.....x...x..o..",
                 clap = "....x..o....x...",
                 hat  = "xoxoxoxoxoxoxoxo",
@@ -186,12 +187,12 @@ namespace TempOctopus
 
         static Style StyleOf(int level) => Styles[Mathf.Clamp(level - 1, 0, Styles.Length - 1)];
 
-        public static float BeatLength(int level) => 60f / StyleOf(level).bpm;
+        public static float BeatLength(int level) => 60f / (Christmas ? CarolOf(level).bpm : StyleOf(level).bpm);
 
         public static float BarLength(int level) => 4f * BeatLength(level);
 
         /// <summary>Nom du morceau du niveau.</summary>
-        public static string SongName(int level) => StyleOf(level).name;
+        public static string SongName(int level) => Christmas ? CarolOf(level).name : StyleOf(level).name;
 
         /// <summary>Nombre de mesures du morceau : un nombre entier de phrases de 4 mesures, au plus près de la durée voulue.</summary>
         public static int BarCount(int level, float duration) =>
@@ -348,10 +349,200 @@ namespace TempOctopus
             return res;
         }
 
+        // ------------------------------------------------------------------ mode Noël : chants traditionnels
+        // Mélodies du domaine public (XIXe siècle et plus anciennes), jouées par notre propre synthé :
+        //  niveau 1 « Jingle Bells » (J. Pierpont, 1857), niveau 2 « Deck the Halls » (air gallois traditionnel),
+        //  niveau 3 « Joy to the World » (L. Mason d'après Haendel, 1839). Aucun enregistrement : libres de droits.
+
+        /// <summary>Mode Noël : les 3 niveaux jouent les chants de Noël.</summary>
+        public static bool Christmas;
+
+        sealed class Carol
+        {
+            public string name;
+            public float bpm;
+            public float[] tune;      // paires (note MIDI, durée en temps) ; 0 = silence
+            public int[][] bars;      // un accord par mesure (4 temps)
+            public float chordChance, tripleShare;
+            public string kick, clap;
+        }
+
+        static readonly int[] cC = { 60, 64, 67 }, cF = { 60, 65, 69 }, cG = { 59, 62, 67 }, cD = { 62, 66, 69 }, cD7 = { 60, 62, 66 };
+
+        static readonly Carol[] Carols =
+        {
+            new Carol
+            {
+                name = "Jingle Bells", bpm = 112f, chordChance = 0f, tripleShare = 0f,
+                kick = "x.......x.......", clap = "....x.......x...",
+                tune = new float[]
+                {
+                    76,1, 76,1, 76,2,   76,1, 76,1, 76,2,   76,1, 79,1, 72,1.5f, 74,0.5f,   76,4,
+                    77,1, 77,1, 77,1.5f, 77,0.5f,   77,1, 76,1, 76,1, 76,0.5f, 76,0.5f,   76,1, 74,1, 74,1, 76,1,   74,2, 79,2,
+                    76,1, 76,1, 76,2,   76,1, 76,1, 76,2,   76,1, 79,1, 72,1.5f, 74,0.5f,   76,4,
+                    77,1, 77,1, 77,1.5f, 77,0.5f,   77,1, 76,1, 76,1, 76,0.5f, 76,0.5f,   79,1, 79,1, 77,1, 74,1,   72,4,
+                },
+                bars = new[] { cC, cC, cC, cC, cF, cC, cD7, cG, cC, cC, cC, cC, cF, cC, cG, cC },
+            },
+            new Carol
+            {
+                name = "Deck the Halls", bpm = 116f, chordChance = 0.14f, tripleShare = 0f,
+                kick = "x.......x...x...", clap = "....x.......x...",
+                tune = new float[]
+                {
+                    79,1.5f, 77,0.5f, 76,1, 74,1,   72,1, 74,1, 76,1, 72,1,
+                    74,0.5f, 76,0.5f, 77,0.5f, 74,0.5f, 76,1.5f, 74,0.5f,   72,1, 71,1, 72,2,
+                    79,1.5f, 77,0.5f, 76,1, 74,1,   72,1, 74,1, 76,1, 72,1,
+                    74,0.5f, 76,0.5f, 77,0.5f, 74,0.5f, 76,1.5f, 74,0.5f,   72,1, 71,1, 72,2,
+                    74,1.5f, 76,0.5f, 77,1, 74,1,   76,1.5f, 77,0.5f, 79,1, 74,1,
+                    76,0.5f, 78,0.5f, 79,1, 81,0.5f, 83,0.5f, 84,1,   83,1, 81,1, 79,2,
+                    79,1.5f, 77,0.5f, 76,1, 74,1,   72,1, 74,1, 76,1, 72,1,
+                    81,0.5f, 81,0.5f, 81,0.5f, 81,0.5f, 79,1.5f, 77,0.5f,   76,1, 74,1, 72,2,
+                },
+                bars = new[] { cC, cC, cG, cC, cC, cC, cG, cC, cG, cG, cD, cG, cC, cC, cF, cC },
+            },
+            new Carol
+            {
+                name = "Joy to the World", bpm = 100f, chordChance = 0.18f, tripleShare = 0.3f,
+                kick = "x.....x...x.....", clap = "....x.......x...",
+                tune = new float[]
+                {
+                    84,1, 83,0.75f, 81,0.25f, 79,1.5f, 77,0.5f,   76,1, 74,1, 72,1.5f, 79,0.5f,
+                    81,1.5f, 81,0.5f, 83,1.5f, 83,0.5f,   84,3.5f, 84,0.5f,
+                    84,0.5f, 83,0.5f, 81,0.5f, 79,0.5f, 79,0.75f, 77,0.25f, 76,0.5f, 84,0.5f,
+                    84,0.5f, 83,0.5f, 81,0.5f, 79,0.5f, 79,0.75f, 77,0.25f, 76,1,
+                    76,0.5f, 76,0.5f, 76,0.5f, 76,0.5f, 76,0.25f, 77,0.25f, 79,1.5f,
+                    77,0.25f, 76,0.25f, 74,0.5f, 74,0.5f, 74,0.25f, 76,0.25f, 77,2,
+                    76,0.25f, 74,0.25f, 72,0.5f, 84,1, 81,0.5f, 79,0.75f, 77,0.25f, 76,0.5f,
+                    76,1, 74,1, 72,2,
+                    84,0.5f, 83,0.5f, 81,0.5f, 79,0.5f, 79,0.75f, 77,0.25f, 76,0.5f, 84,0.5f,
+                    84,0.5f, 83,0.5f, 81,0.5f, 79,0.5f, 79,0.75f, 77,0.25f, 76,1,
+                    76,0.5f, 76,0.5f, 76,0.5f, 76,0.5f, 76,0.25f, 77,0.25f, 79,1.5f,
+                    77,0.25f, 76,0.25f, 74,0.5f, 74,0.5f, 74,0.25f, 76,0.25f, 77,2,
+                    76,0.25f, 74,0.25f, 72,0.5f, 84,1, 81,0.5f, 79,0.75f, 77,0.25f, 76,0.5f,
+                    76,1, 74,1, 72,2,
+                },
+                bars = new[] { cC, cG, cF, cC, cC, cC, cC, cG, cC, cC, cC, cC, cC, cG, cC, cC },
+            },
+        };
+
+        static Carol CarolOf(int level) => Carols[Mathf.Clamp(level - 1, 0, Carols.Length - 1)];
+
+        /// <summary>Chant de Noël du niveau, en boucle sur environ <paramref name="duration"/> secondes.</summary>
+        static AudioClip BuildCarol(int level, int seed, float duration, out List<MelodyNote> notes, IList<Break> breaks)
+        {
+            var ca = CarolOf(level);
+            float beat = 60f / ca.bpm, bar = beat * 4f;
+            int songBars = BarCount(level, duration);
+            var rng = new System.Random(seed);
+            bool Silenced(float t, float len)
+            {
+                if (breaks == null) return false;
+                foreach (var br in breaks)
+                    if (t + len > br.start - beat && t < br.resume) return true;
+                return false;
+            }
+
+            // hauteur -> ligne : le tiers grave à gauche, le médium au milieu, l'aigu à droite
+            var pitches = new List<int>();
+            for (int i = 0; i < ca.tune.Length; i += 2) { int m = (int)ca.tune[i]; if (m > 0 && !pitches.Contains(m)) pitches.Add(m); }
+            pitches.Sort();
+            int LaneFor(int midi) => Mathf.Clamp(pitches.IndexOf(midi) * 3 / Mathf.Max(1, pitches.Count), 0, 2);
+
+            notes = new List<MelodyNote>();
+            var melody = new List<(float t, int midi, float len)>();
+            float tuneBeats = 0f;
+            for (int i = 1; i < ca.tune.Length; i += 2) tuneBeats += ca.tune[i];
+            float pos = 0f, totalBeats = songBars * 4f;
+            int lastLane = -1, run = 0;
+            float lastT = -10f;
+            while (pos < totalBeats - 0.01f)
+            {
+                for (int i = 0; i < ca.tune.Length && pos < totalBeats - 0.01f; i += 2)
+                {
+                    int midi = (int)ca.tune[i];
+                    float beats = ca.tune[i + 1];
+                    float t = pos * beat;
+                    pos += beats;
+                    if (midi <= 0 || t < 0.6f) continue;
+                    // notes tenues (2 temps ou plus) : bulle longue, relâchée un demi-temps avant la suivante
+                    float len = beats >= 2f ? (beats - 0.5f) * beat : 0f;
+                    if (Silenced(t, len)) continue;
+                    int lane = LaneFor(midi);
+                    // notes répétées rapprochées : pas plus de 2 de suite sur le même bouton (ça devient pénible)
+                    if (lane == lastLane && t - lastT < 0.6f && ++run >= 2) { lane = lane == 1 ? (rng.Next(2) == 0 ? 0 : 2) : 1; run = 0; }
+                    else if (lane != lastLane) run = 0;
+                    lastLane = lane; lastT = t;
+                    notes.Add(new MelodyNote { time = t, lane = lane, length = len });
+                    melody.Add((t, midi, len));
+
+                    // accord sur un temps fort, s'il y a de la place
+                    bool downbeat = Mathf.Abs(pos - beats - Mathf.Round(pos - beats)) < 0.01f && ((int)Mathf.Round(pos - beats)) % 2 == 0;
+                    if (len > 0f || !downbeat || beats < 1f || rng.NextDouble() >= ca.chordChance) continue;
+                    int extra = rng.NextDouble() < ca.tripleShare ? 2 : 1;
+                    var others = new List<int> { 0, 1, 2 };
+                    others.Remove(lane);
+                    if (extra == 1 && rng.Next(0, 2) == 0) others.Reverse();
+                    var chord = ca.bars[Mathf.FloorToInt((t / bar) + 0.01f) % ca.bars.Length];
+                    for (int k = 0; k < extra; k++)
+                    {
+                        notes.Add(new MelodyNote { time = t, lane = others[k] });
+                        melody.Add((t, chord[k % chord.Length] + 12, 0f));
+                    }
+                }
+            }
+
+            // ---- synthèse : clochettes de traîneau, grosse caisse douce, basse, nappe, mélodie en cloches ----
+            float length = songBars * bar + 2.5f;
+            var buf = new float[Mathf.CeilToInt(length * SampleRate)];
+            var noise = new System.Random(seed * 7 + 1);
+            float step = beat * 0.25f;
+            for (int b = 0; b < songBars; b++)
+            {
+                float t0 = b * bar;
+                var chord = ca.bars[b % ca.bars.Length];
+                Pad(buf, t0, bar, chord, 0.04f);
+                for (int s = 0; s < 16; s++)
+                {
+                    float t = t0 + s * step;
+                    if (ca.kick[s] != '.') Kick(buf, t, 0.7f);
+                    if (ca.clap[s] != '.') Clap(buf, t, noise, 0.35f);
+                    // clochettes de traîneau sur chaque croche
+                    if (s % 2 == 0) Hat(buf, t, noise, s % 4 == 0 ? 0.05f : 0.035f, 22f);
+                    if (s % 8 == 0) Bass(buf, t, Hz(chord[0] - 24), 0.3f, 0.5f);
+                    else if (s % 8 == 4) Bass(buf, t, Hz(chord[2] - 24), 0.22f, 0.4f);
+                }
+            }
+            foreach (var (t, midi, len) in melody)
+            {
+                Voice(buf, t, Hz(midi), len, Lead.Bell, 0.22f);
+                Voice(buf, t, Hz(midi + 12), len, Lead.Bell, 0.06f);   // petit scintillement à l'octave
+            }
+            if (breaks != null)
+                foreach (var br in breaks)
+                {
+                    int n = Mathf.Max(1, br.ticks);
+                    Alarm(buf, br.start);
+                    for (int k = 0; k < n; k++) Tick(buf, br.start + k * br.window / n, k >= n - 3);
+                    Ding(buf, br.start + br.window);
+                }
+            int fadeOut = (int)(1.8f * SampleRate);
+            for (int i = 0; i < buf.Length; i++)
+            {
+                float s = (float)System.Math.Tanh(buf[i] * 1.1f) * 0.85f;
+                if (i > buf.Length - fadeOut) s *= (buf.Length - i) / (float)fadeOut;
+                buf[i] = s;
+            }
+            var clip = AudioClip.Create($"TempOctopus_Noel{level}_{ca.name}", buf.Length, 1, SampleRate, false);
+            clip.SetData(buf, 0);
+            return clip;
+        }
+
         /// <summary>Compose et synthétise le morceau du niveau, d'environ <paramref name="duration"/> secondes.</summary>
         public static AudioClip Build(int level, int seed, float duration, out List<MelodyNote> notes, IList<Break> breaks = null,
                                       MemoryInfo memory = null)
         {
+            if (Christmas) return BuildCarol(level, seed, duration, out notes, breaks);
             var st = StyleOf(level);
             float beat = 60f / st.bpm, eighth = beat * 0.5f, step = beat * 0.25f, bar = beat * 4f;
             // un nombre entier de phrases de 4 mesures, le plus proche de la durée voulue

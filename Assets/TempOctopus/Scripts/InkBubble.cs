@@ -28,6 +28,18 @@ namespace TempOctopus
         public bool pinned;
         /// <summary>Niveau 4 : bulle invisible du motif à rejouer de mémoire (seul son éclatement se voit).</summary>
         public bool hidden;
+        /// <summary>Niveau 4 : bulle fantôme, invisible au milieu de la ligne, elle réapparaît avant la cible.</summary>
+        public bool ghost;
+        /// <summary>Défi de la pieuvre (niveau 3) : bulle dorée à attraper.</summary>
+        public bool golden;
+        /// <summary>Niveau 2 : bulle à anneau ×2, à frapper 2 fois (l'anneau se brise au 1er appui).</summary>
+        public bool doubleTap;
+        public GameObject doubleTapFx;
+        /// <summary>Niveau 5 : décalage latéral au départ (la bulle change de ligne en route), en unités monde.</summary>
+        public Vector3 laneShift;
+        /// <summary>Sardine : zigzag latéral (amplitude, en unités monde).</summary>
+        public Vector3 wobble;
+        float wobblePhase;
 
         public bool IsHold => length > 0f;
         /// <summary>Déjà sortie de la pieuvre (visible sur la ligne).</summary>
@@ -81,6 +93,7 @@ namespace TempOctopus
             burstT = segHit > 0.0001f ? 1f + director.bubbleSize / segHit : 1f;
             transform.position = spawnPos;
             rend = GetComponent<Renderer>();
+            wobblePhase = Random.Range(0f, 6.28f);
 
             if (IsHold && trailTex != null)
             {
@@ -106,7 +119,18 @@ namespace TempOctopus
             // et toujours pour une bulle du motif à rejouer de mémoire.
             bool visible = t >= 0f && !hidden;
             if (rend != null && rend.enabled != visible) rend.enabled = visible;
-            transform.position = Vector3.LerpUnclamped(spawnPos, hitPos, Mathf.Max(0f, headT));
+            var pos = Vector3.LerpUnclamped(spawnPos, hitPos, Mathf.Max(0f, headT));
+            // niveau 5 : part d'une autre ligne et glisse vers la bonne entre 35 % et 65 % du trajet
+            if (laneShift != Vector3.zero) pos += laneShift * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.65f, headT)));
+            // sardine : nage en zigzag (s'arrête près de la cible pour rester jouable)
+            if (wobble != Vector3.zero) pos += wobble * Mathf.Sin(now * 9f + wobblePhase) * Mathf.Clamp01((1f - headT) * 3f);
+            transform.position = pos;
+            // niveau 4 : bulle fantôme, s'efface au milieu puis revient
+            if (ghost && rend != null && visible)
+            {
+                float g = Mathf.Min(Mathf.InverseLerp(0.3f, 0.42f, headT), 1f - Mathf.InverseLerp(0.66f, 0.8f, headT));
+                var c = rend.material.color; c.a = 1f - 0.92f * Mathf.Clamp01(g); rend.material.color = c;
+            }
 
             if (trail != null)
             {

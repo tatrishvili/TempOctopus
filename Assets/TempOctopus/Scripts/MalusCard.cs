@@ -24,8 +24,12 @@ namespace TempOctopus
         public readonly int Cost;
         /// <summary>Durée de l'effet pendant le niveau suivant (secondes).</summary>
         public readonly float Duration;
-        /// <summary>Image de la carte dans Resources.</summary>
+        /// <summary>Image de la carte dans Resources (ancienne version, gardée en secours).</summary>
         public readonly string Image;
+        /// <summary>Version « je la donne » (« sa piste », « ses bulles »…) : boutique et choix de la cible.</summary>
+        public string ImageGive => Image + "-ses";
+        /// <summary>Version « je la reçois » (« ta piste », « tes bulles »…) : révélation et petite carte près du score.</summary>
+        public string ImageReceive => Image + "-tes";
 
         public MalusCard(MalusType type, string title, string description, int cost, float duration, string image)
         {

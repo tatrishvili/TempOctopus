@@ -273,6 +273,19 @@ namespace TempOctopus
             });
         }
 
+        /// <summary>Flèche pleine qui pointe vers +x (la table tourne).</summary>
+        public static Texture2D Arrow(Color c, int w = 256, int h = 100)
+        {
+            return Make($"arrow{ColorUtility.ToHtmlStringRGBA(c)}{w}x{h}", w, h, (x, y) =>
+            {
+                float head = w * 0.62f, mid = h * 0.5f;
+                float shaft = x < head && Mathf.Abs(y - mid) < h * 0.17f && x > 4f ? 1f : 0f;
+                float hx = (x - head) / (w - 4f - head);
+                float tri = x >= head && hx <= 1f && Mathf.Abs(y - mid) < (h * 0.48f) * (1f - hx) ? 1f : 0f;
+                return Theme.WithAlpha(c, c.a * Mathf.Max(shaft, tri));
+            });
+        }
+
         /// <summary>Texture chargée depuis Resources (bords « clamp » pour éviter les liserés).</summary>
         public static Texture2D Load(string path)
         {

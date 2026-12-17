@@ -15,8 +15,10 @@ namespace TempOctopus
     /// Partie = 5 niveaux (plus de manches), un morceau différent par niveau (MusicTrack). Un niveau :
     ///   intro -> rythme -> fin du niveau -> boutique des cartes malus -> révélation des malus.
     /// La table tourne 2 fois par partie (GameDirector.TableTurn.cs) : chacun change de place, son jeu le suit.
-    /// Règle spéciale par niveau (GameDirector.LevelRules.cs) : 1 double appui, 2 cœurs + défi,
-    ///   3 appui raté = bulle éclatée pour tous, 4 motif à mémoriser en fin de niveau.
+    /// Règle spéciale par niveau (GameDirector.LevelRules.cs) : 1 découverte (1 appui = 1 bulle),
+    ///   2 bulles longues + accords de 2, 3 cœurs + défi de la pieuvre, 4 bulles fantômes + accords de 3 + mémoire,
+    ///   5 colère de la pieuvre (bulles qui changent de ligne, malus gratuit au premier, points x2).
+    /// Animations de la refonte (maquette Figma « Propositions de Claude ») : GameDirector.Refonte.cs.
     /// Les malus achetés s'appliquent pendant le niveau suivant du joueur visé (un malus au plus par joueur).
     /// Bulles : simples, accords (2 ou 3 boutons en même temps) et bulles longues (bouton à maintenir).
     /// Combo = PARFAIT d'affilée : paliers 5 / 10 / 20 -> x2 / x3 / x4 sur les 100 pts du PARFAIT.
@@ -112,6 +114,7 @@ namespace TempOctopus
         public enum State { Boot, Join, RoundIntro, Rhythm, RoundEnd, Shop, Reveal, GameEnd }
         State state = State.Boot;
         float stateTimer;
+        int gameSeed = 1234;   // tiré au lancement de chaque partie
         int round = 1; // numéro du niveau en cours (1 .. levelCount) : une seule partie de rythme par niveau
 
         public int Level => Mathf.Clamp(round, 1, Mathf.Max(1, levelCount));
@@ -202,7 +205,8 @@ namespace TempOctopus
             switch (s)
             {
                 case State.Boot:
-                    HideBanner(); // pas de titre : l'écran d'introduction sera ajouté par l'équipe
+                    HideBanner();
+                    StartGameIntro();   // la pieuvre arrive en tournant, TEMPOCTOPUS, BIENVENUE !
                     break;
                 case State.Join:
                     HideBanner();
@@ -210,14 +214,16 @@ namespace TempOctopus
                     break;
                 case State.RoundIntro:
                     StartPendingPlayers();
-                    ApplyLevelLook();
                     PrepareMusic();
                     ResetLevelRules();
-                    // la règle spéciale du niveau (sinon l'humeur de la pieuvre)
-                    ShowBanner($"NIVEAU {Level}", LevelRule(Level) ?? LevelTagline(Level));
+                    HideBanner();
+                    // la pieuvre saute au coquillage du niveau, puis la carte « règle » devant chaque joueur
+                    StartLevelTransition();
                     break;
                 case State.Rhythm:
                     HideBanner();
+                    EndLevelTransition();
+                    ApplyLevelLook();
                     StartRhythm();
                     break;
                 case State.RoundEnd:
@@ -249,13 +255,13 @@ namespace TempOctopus
             switch (state)
             {
                 case State.Boot:
-                    if (stateTimer > 0.8f) EnterState(State.Join);
+                    if (TickGameIntro()) EnterState(State.Join);
                     break;
                 case State.Join:
                     TickJoin();
                     break;
                 case State.RoundIntro:
-                    if (stateTimer > IntroDuration) EnterState(State.Rhythm);
+                    if (TickLevelTransition()) EnterState(State.Rhythm);
                     break;
                 case State.Rhythm:
                     TickRhythm();
@@ -278,6 +284,7 @@ namespace TempOctopus
             UpdateFlashes();   // anime l'allumage des boules dans tous les états
             UpdateOctopus();
             UpdateFloaters();
+            UpdateRefonte();   // projecteur, cœur de la pieuvre, tourbillon, cartes qui volent
         }
 
         static string LevelTagline(int level) => level switch
@@ -301,7 +308,7 @@ namespace TempOctopus
             beatLength = MusicTrack.BeatLength(Level);
             songTime = 0f;
             nextNote = 0;
-            sardineRng = new System.Random(777 + round);
+            sardineRng = new System.Random(gameSeed + 777 + round);
             PrepareMusic();
             // la musique démarre quand la 1re bulle possible a eu le temps d'arriver
             musicLeadIn = firstNoteLead + travelTime;
@@ -323,7 +330,7 @@ namespace TempOctopus
             if (preparedRound == round && preparedClip != null) return;
             if (preparedClip != null) Destroy(preparedClip);
             memoryInfo = MemoryLevel ? new MusicTrack.MemoryInfo() : null;   // niveau 4 : motif à mémoriser en fin de morceau
-            preparedClip = MusicTrack.Build(Level, 1234 + round, levelDuration, out preparedNotes, BreaksFor(Level), memoryInfo);
+            preparedClip = MusicTrack.Build(Level, gameSeed + round * 101, levelDuration, out preparedNotes, BreaksFor(Level), memoryInfo);
             preparedRound = round;
         }
 
@@ -360,7 +367,11 @@ namespace TempOctopus
                 if (!Playing(p) || TurningNow) continue;   // hors partie, sans cœur, ou en train de changer de place
                 for (int b = 0; b < 3; b++)
                     if (activeInput.GetLaneDown(p, b))
+                    {
+                        // niveau 3 : le bouton du milieu accepte le défi proposé par la pieuvre
+                        if (b == 1 && TryAcceptChallenge(p)) continue;
                         TryHit(p, MapButton(p, b), b);
+                    }
             }
 
             UpdateHolds();
@@ -383,6 +394,7 @@ namespace TempOctopus
                 // Courant marin : la bulle part plus tard et va plus vite, mais arrive sur la boule au même moment.
                 float travel = travelTime * (HasMalusAt(p, MalusType.CourantMarin, n.hitTime) ? courantFactor : 1f);
                 // niveau 4 : les bulles du motif à rejouer de mémoire sont invisibles
+                spawnKind = n.kind;
                 SpawnBubble(p, n.lane, n.hitTime, travel, false, n.length, n.kind == MusicTrack.KindMemoryPlay);
                 if (n.kind != MusicTrack.KindNormal) continue;   // pas de sardines pendant le motif
 
@@ -418,9 +430,14 @@ namespace TempOctopus
         void SpawnBubble(int p, int lane, float hitTime, float travel, bool fake, float length = 0f, bool hidden = false)
         {
             var v = views[p];
+            bool fish = fake && sardineFish != null;   // banc de sardines : de vrais petits poissons
+            var size = fish ? new Vector2(bubbleSize * 1.45f, bubbleSize * 1.45f * sardineFish.height / sardineFish.width) : Vector2.one * bubbleSize;
             var mr = Gfx.Quad($"Bubble_{v.side}_{lane}{(fake ? "_sardine" : "")}", transform,
-                              Gfx.SharedMat(fake ? sardineTex : v.bubbleTex), Vector2.one * bubbleSize, Sort.Bubble);
+                              Gfx.SharedMat(fish ? sardineFish : fake ? sardineTex : v.bubbleTex), size, Sort.Bubble);
             mr.transform.rotation = v.root.rotation; // reflet toujours en haut à gauche, vu du joueur
+            if (fish) mr.transform.rotation = v.root.rotation * Quaternion.Euler(0f, 0f, 90f);   // la tête vers le joueur
+            // courant marin : bulle étirée (effet vitesse)
+            if (!fake && travel < travelTime * 0.99f) mr.transform.localScale = new Vector3(size.x * 0.85f, size.y * 1.4f, 1f);
 
             var spawn = LaneWorld(v, lane, spawnDist, -0.2f);
             var hit = LaneWorld(v, lane, v.hit, -0.2f);                   // pile sur la boule, au hitTime
@@ -432,13 +449,15 @@ namespace TempOctopus
             float len = fake ? 0f : length;
             bubble.Init(this, p, lane, hitTime - travel, hitTime, spawn, hit, end,
                         len, len > 0f ? v.trailTex : null, bubbleSize * 0.55f);
+            if (fish) bubble.wobble = v.root.right * 0.22f;
+            if (!fake && !hidden) DecorateBubble(bubble, mr, p, lane, len);   // dorée (défi), fantôme (niv. 4), change de ligne (niv. 5)
             active.Add(bubble);
         }
 
         void TryHit(int player, int lane, int button)
         {
-            // niveau 1 : 2e appui d'une bulle déjà frappée une fois (prioritaire sur la bulle suivante)
-            if (DoubleTapLevel && TryCompleteDoubleTap(player, lane, button)) return;
+            // 2e appui d'une bulle « double appui » déjà frappée une fois (prioritaire sur la bulle suivante)
+            if (TryCompleteDoubleTap(player, lane, button)) return;
 
             InkBubble best = null;
             float bestDelta = float.MaxValue;
@@ -451,13 +470,6 @@ namespace TempOctopus
 
             if (best == null || bestDelta > hitWindow)
             {
-                // niveau 3 : la prochaine bulle de cette ligne éclate chez tout le monde
-                if (SharedBurstLevel)
-                {
-                    BurstForEveryone(player, lane);
-                    MissPress(player, lane);
-                    return;
-                }
                 // Appui au mauvais moment : la prochaine vraie bulle de cette ligne (déjà partie de la pieuvre)
                 // est perdue, où qu'elle soit sur la ligne.
                 InkBubble early = null;
@@ -491,7 +503,7 @@ namespace TempOctopus
             // Tolérance : pile sur la bulle = PARFAIT, dans la fenêtre = BIEN (au-delà : RATÉ, plus haut).
             bool perfect = bestDelta <= perfectWindow;
             // niveau 1 : il faudra un 2e appui ; la bulle reste sur la boule en attendant
-            if (DoubleTapLevel) { StartDoubleTap(best, player, lane, perfect); return; }
+            if (DoubleTapLevel || best.doubleTap) { StartDoubleTap(best, player, lane, perfect); return; }
             ScoreHit(player, lane, button, best, perfect);
         }
 
@@ -499,6 +511,8 @@ namespace TempOctopus
         void ScoreHit(int player, int lane, int button, InkBubble best, bool perfect)
         {
             if (best.hidden) memoryHits[player]++;   // niveau 4 : note du motif retrouvée de mémoire
+            missStreak[player] = 0;
+            ChallengeHit(player);   // niveau 3 : chaque bulle attrapée pendant le défi compte (5 de suite = +1 cœur)
             int mult = 1;
             if (perfect)
             {
@@ -538,7 +552,7 @@ namespace TempOctopus
         void MissPress(int player, int lane)
         {
             AddPenalty(player, missPenalty);
-            RegisterMiss(player);
+            RegisterMiss(player, true);
             LookAt(player);
             // un seul « RATÉ ! » à la fois par ligne, même si on tape très vite
             int k = player * 3 + lane;
@@ -614,6 +628,7 @@ namespace TempOctopus
 
         void AddScore(int player, int pts)
         {
+            if (Level == 5 && state == State.Rhythm) pts *= 2;   // niveau 5 : points x2, rien n'est joué avant la fin
             playerScore[player] += pts;
             coins[player] += coinsPerHit;
             RefreshPanel(player);
@@ -703,6 +718,8 @@ namespace TempOctopus
                 views[p].root.gameObject.SetActive(true);
                 SetSeatGreyed(p, true);     // tout le monde commence grisé : on appuie pour rejoindre
             }
+            ResetVotes();
+            ApplyLevelLook();
             RefreshJoin();
         }
 
@@ -723,10 +740,15 @@ namespace TempOctopus
                         FlashTarget(p, b);
                         SpawnFloater(p, b, "PRÊT !", Theme.Or);
                     }
-                    else if (launchButton[p] < 0)
+                    else
                     {
-                        launchButton[p] = b;
-                        launchHeld[p] = 0f;
+                        // gauche = vote « Normal », droite = vote « Noël » (on peut changer d'avis)
+                        if (b != 1) SetVote(p, b == 0 ? 0 : 1);
+                        if (launchButton[p] < 0)
+                        {
+                            launchButton[p] = b;
+                            launchHeld[p] = 0f;
+                        }
                     }
                     changed = true;
                     break;
@@ -778,8 +800,9 @@ namespace TempOctopus
                 }
                 else if (launching) SetHeader(v, $"DÉPART DANS {left} S", p == launcher ? "GARDE LE BOUTON APPUYÉ" : $"{count} JOUEURS");
                 else if (count < MinPlayers) SetHeader(v, $"{Playfield.ShortName(Sides[p])} · PRÊT !", "EN ATTENTE D'UN AUTRE JOUEUR");
-                else SetHeader(v, $"{count} JOUEURS PRÊTS", "MAINTIENS UN BOUTON POUR LANCER");
+                else SetHeader(v, $"{count} JOUEURS PRÊTS", "VOTE : GAUCHE NORMAL · DROITE NOËL · MAINTIENS POUR LANCER");
             }
+            RefreshVotes();
         }
 
         void HideHeader(PlayerView v)
@@ -799,6 +822,8 @@ namespace TempOctopus
                 if (inGame[p]) names.Add(Playfield.ShortName(Sides[p]));
             }
             Debug.Log($"[TempOctopus] Partie à {playerCount} joueurs : {string.Join(", ", names)}");
+            ChooseMode();   // le mode le plus voté (égalité : la pieuvre tire au sort)
+            gameSeed = System.Environment.TickCount & 0xFFFFF;   // morceaux, motifs et cartes différents à chaque partie
             ScheduleTableTurns();
             EnterState(State.RoundIntro);
         }

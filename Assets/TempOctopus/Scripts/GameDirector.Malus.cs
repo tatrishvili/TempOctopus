@@ -37,8 +37,9 @@ namespace TempOctopus
         //  - la boutique n'écoute pas les boutons tout de suite (on tapait encore à la fin du niveau) ;
         //  - après le choix de la carte, un court délai avant le choix de la cible
         //    (double appui, ou rebond d'un bouton de la table qui compte deux fois).
-        const float ShopInputDelay = 1.2f;
-        const float TargetInputDelay = 0.4f;
+        // Temps de lecture : la pieuvre distribue les cartes, puis une barre se remplit ; on choisit ensuite.
+        const float ShopInputDelay = 3f;
+        const float TargetInputDelay = 0.8f;
 
         struct PendingMalus { public int from, to; public MalusType type; }
 
@@ -48,6 +49,7 @@ namespace TempOctopus
             public MalusType type;
             public float start, end;
             public int swapA, swapB; // méduse électrique : lignes échangées
+            public bool announced;   // l'animation de départ a été jouée
         }
 
         readonly ShopSeat[] seats = { new(), new(), new(), new() };
@@ -76,11 +78,21 @@ namespace TempOctopus
         }
         readonly List<PendingMalus> pending = new();   // achetés en boutique, appliqués au niveau suivant
         readonly List<ActiveMalus> roundMalus = new();  // malus du niveau en cours
-        readonly Dictionary<MalusType, Texture2D> cardTex = new();
+        readonly Dictionary<MalusType, Texture2D> cardTex = new(), cardTexReceive = new();
 
+        /// <summary>Carte version « je la donne » (« sa piste », « ses bulles »…) : boutique.</summary>
         Texture2D CardTexture(MalusType t)
         {
-            if (!cardTex.TryGetValue(t, out var tex) || tex == null) cardTex[t] = tex = Gfx.Load(MalusCards.Get(t).Image);
+            if (!cardTex.TryGetValue(t, out var tex) || tex == null)
+                cardTex[t] = tex = Gfx.Load(MalusCards.Get(t).ImageGive) ?? Gfx.Load(MalusCards.Get(t).Image);
+            return tex;
+        }
+
+        /// <summary>Carte version « je la reçois » (« ta piste », « tes bulles »…) : révélation et petite carte près du score.</summary>
+        Texture2D CardTextureReceive(MalusType t)
+        {
+            if (!cardTexReceive.TryGetValue(t, out var tex) || tex == null)
+                cardTexReceive[t] = tex = Gfx.Load(MalusCards.Get(t).ImageReceive) ?? Gfx.Load(MalusCards.Get(t).Image);
             return tex;
         }
 
@@ -102,7 +114,7 @@ namespace TempOctopus
             v.shopRoot.SetParent(v.root, false);
             var keyTex = Gfx.Bubble(v.color, Theme.Encre, false, 96, 8f);
             var costTex = Gfx.RoundedRect(150, 34, 17f, Theme.Or, Theme.Or, 0f);
-            var tileTex = Gfx.RoundedRect(170, 150, 18f, Theme.WithAlpha(Theme.Encre, 0.85f), Theme.WithAlpha(Theme.Lila, 0.5f), 3f);
+            var tileTex = Gfx.RoundedRect(170, 210, 18f, Theme.WithAlpha(Theme.Encre, 0.85f), Theme.WithAlpha(Theme.Lila, 0.5f), 3f);
             for (int i = 0; i < 3; i++)
             {
                 float x = (i - 1) * (CardW + 0.15f);
@@ -125,12 +137,17 @@ namespace TempOctopus
                 kl.text = (i + 1).ToString();
                 v.cardKey[i] = key;
 
-                // tuile « qui attaquer ? »
-                var tile = Gfx.Quad($"Tile_{i}", v.shopRoot, tileTex, new Vector2(CardW, 1.5f), Sort.Card);
-                tile.transform.localPosition = new Vector3(x, -(near + 0.85f), -0.8f);
+                // tuile « qui attaquer ? » : le personnage visé (icône), son nom et la direction
+                var tile = Gfx.Quad($"Tile_{i}", v.shopRoot, tileTex, new Vector2(CardW, TileH), Sort.Card);
+                tile.transform.localPosition = new Vector3(x, -(near + TileH * 0.5f), -0.8f);
                 v.tile[i] = tile;
-                v.tileText[i] = Gfx.Label($"TileText_{i}", v.shopRoot, new Vector3(x, -(near + 0.85f), -0.9f), Theme.Bold, 0.24f, Theme.Blanc, Sort.CardText);
+                v.tileArt[i] = Gfx.Quad($"TileArt_{i}", v.shopRoot, (Texture)null, new Vector2(1.2f, 1.2f), Sort.CardText);
+                v.tileText[i] = Gfx.Label($"TileText_{i}", v.shopRoot, new Vector3(x, -(near + TileH - 0.42f), -0.9f), Theme.Bold, 0.2f, Theme.Blanc, Sort.CardText);
             }
+
+            // barre de lecture (sous les titres) : quand elle est pleine, on peut choisir
+            v.readBarBg = Gfx.Quad("ReadBarBg", v.shopRoot, Gfx.RoundedRect(64, 16, 8f, Theme.WithAlpha(Theme.Blanc, 0.18f), Theme.WithAlpha(Theme.Blanc, 0.18f), 0f), new Vector2(3.6f, 0.12f), Sort.Banner);
+            v.readBar = Gfx.Quad("ReadBar", v.shopRoot, Gfx.RoundedRect(64, 16, 8f, Theme.Or, Theme.Or, 0f), new Vector2(3.6f, 0.12f), Sort.Banner);
 
             v.revealRoot = new GameObject("Reveal").transform;
             v.revealRoot.SetParent(v.root, false);
@@ -152,8 +169,14 @@ namespace TempOctopus
                 v.card[i].transform.localPosition = new Vector3(x, cardY, -0.8f);
                 v.cardCost[i].transform.localPosition = new Vector3(x, cardY - CardH * 0.43f, -0.9f);
                 v.cardKey[i].transform.localPosition = new Vector3(x - CardW * 0.5f + 0.12f, cardY + CardH * 0.5f - 0.12f, -0.9f);
-                v.tile[i].transform.localPosition = new Vector3(x, -(near + 0.85f), -0.8f);
-                v.tileText[i].transform.localPosition = new Vector3(x, -(near + 0.85f), -0.9f);
+                v.tile[i].transform.localPosition = new Vector3(x, -(near + TileH * 0.5f), -0.8f);
+                v.tileArt[i].transform.localPosition = new Vector3(x, -(near + 0.95f), -0.9f);
+                v.tileText[i].transform.localPosition = new Vector3(x, -(near + TileH - 0.42f), -0.9f);
+            }
+            if (v.readBarBg != null)
+            {
+                v.readBarBg.transform.localPosition = new Vector3(0f, -(near - 0.02f), -0.9f);
+                v.readBar.transform.localPosition = new Vector3(0f, -(near - 0.02f), -0.91f);
             }
         }
 
@@ -183,13 +206,15 @@ namespace TempOctopus
         void StartShop()
         {
             for (int t = 0; t < 4; t++) targetTakenBy[t] = -1;
-            var rng = new System.Random(900 + round);
+            var rng = new System.Random(gameSeed + 900 + round);
             for (int p = 0; p < 4; p++)
             {
                 var seat = seats[p];
                 seat.chosen = -1;
                 // 3 cartes différentes parmi les 4, tirées au hasard
+                // (pas de méduse électrique pour le niveau 5 : avec les bulles qui changent de ligne, c'est injouable)
                 var pool = new List<MalusCard>(MalusCards.All);
+                if (Level + 1 >= 5) pool.RemoveAll(c => c.Type == MalusType.MeduseElectrique);
                 for (int i = 0; i < 3; i++)
                 {
                     int k = rng.Next(pool.Count);
@@ -224,8 +249,8 @@ namespace TempOctopus
         {
             var v = views[p];
             var seat = seats[p];
-            SetHeader(v, canBuy ? "CHOISIS TA CARTE" : "PAS ASSEZ DE PIÈCES",
-                canBuy ? $"TU AS {coins[p]} PIÈCES" : $"TU AS {coins[p]} PIÈCES · À LA PROCHAINE !");
+            SetHeader(v, canBuy ? "LIS TES CARTES..." : "PAS ASSEZ DE PIÈCES",
+                canBuy ? $"TU AS {coins[p]} PIÈCES · TU POURRAS CHOISIR QUAND LA BARRE SERA PLEINE" : $"TU AS {coins[p]} PIÈCES · À LA PROCHAINE !");
             v.shopRoot.gameObject.SetActive(true);
             for (int i = 0; i < 3; i++)
             {
@@ -243,15 +268,20 @@ namespace TempOctopus
                 float x = (i - 1) * (CardW + 0.15f), cardY = -(v.CardNear + CardH * 0.5f);
                 v.cardKey[i].transform.localPosition = new Vector3(x - CardW * 0.5f + 0.12f, cardY + CardH * 0.5f - 0.12f, -0.9f);
                 v.tile[i].gameObject.SetActive(false);
+                v.tileArt[i].gameObject.SetActive(false);
                 v.tileText[i].gameObject.SetActive(false);
             }
+            // la pieuvre distribue : les cartes arrivent face cachée puis se retournent
+            StartDeal(p);
+            v0ReadBar(p, canBuy);
         }
 
         void ShowTargets(int p)
         {
             var v = views[p];
             var card = seats[p].offer[seats[p].chosen];
-            SetHeader(v, "QUI ATTAQUER ?", $"{card.Title.ToUpperInvariant()} · {card.Cost} PIÈCES");
+            SetHeader(v, "QUI ATTAQUER ?", $"{card.Title.ToUpperInvariant()} · APPUIE SOUS LE JOUEUR");
+            v0ReadBar(p, false);
             RefreshTargetTiles(p);
         }
 
@@ -268,9 +298,19 @@ namespace TempOctopus
                 v.cardKey[i].SetActive(free);
                 v.tile[i].gameObject.SetActive(true);
                 v.tile[i].material.color = free ? Color.white : GreyCard;
+                // icône du personnage visé (grisée s'il est déjà pris, absente pour une place vide)
+                var art = inGame[target] ? Gfx.Load(Playfield.CharacterImage(Sides[target])) : null;
+                v.tileArt[i].gameObject.SetActive(art != null);
+                if (art != null)
+                {
+                    v.tileArt[i].material.mainTexture = art;
+                    float asp = art.width / (float)art.height;
+                    v.tileArt[i].transform.localScale = asp >= 1f ? new Vector3(1.25f, 1.25f / asp, 1f) : new Vector3(1.25f * asp, 1.25f, 1f);
+                    v.tileArt[i].material.color = free ? Color.white : new Color(0.45f, 0.45f, 0.5f, 0.4f);
+                }
                 v.tileText[i].gameObject.SetActive(true);
                 string who = free ? ColoredName(target) : (inGame[target] ? "PRIS" : "PLACE VIDE");
-                v.tileText[i].text = $"{SlotWord(i)}\n{who}";
+                v.tileText[i].text = $"{who}\n{SlotWord(i)}";
                 v.tileText[i].color = free ? Theme.Blanc : Theme.WithAlpha(Theme.Blanc, 0.45f);
                 PlaceKeyOnTile(v, i);
             }
@@ -278,7 +318,9 @@ namespace TempOctopus
 
         /// <summary>Le numéro du bouton passe dans le coin de la tuile.</summary>
         void PlaceKeyOnTile(PlayerView v, int i) =>
-            v.cardKey[i].transform.localPosition = new Vector3((i - 1) * (CardW + 0.15f) - CardW * 0.5f + 0.12f, -(v.CardNear + 0.85f) + 0.75f - 0.12f, -0.9f);
+            v.cardKey[i].transform.localPosition = new Vector3((i - 1) * (CardW + 0.15f) - CardW * 0.5f + 0.12f, -(v.CardNear) - 0.12f, -0.9f);
+
+        const float TileH = 2.1f;
 
         void ShowSent(int p, MalusCard card, int target)
         {
@@ -390,7 +432,7 @@ namespace TempOctopus
                 for (int i = 0; i < received.Count; i++)
                 {
                     float x = (i - (received.Count - 1) * 0.5f) * (w + 0.15f);
-                    var c = Gfx.Quad($"Received_{i}", v.revealRoot, CardTexture(received[i].type), new Vector2(w, h), Sort.Card);
+                    var c = Gfx.Quad($"Received_{i}", v.revealRoot, CardTextureReceive(received[i].type), new Vector2(w, h), Sort.Card);
                     c.transform.localPosition = new Vector3(x, -(v.CardNear + h * 0.5f), -0.8f);
                 }
             }
@@ -455,7 +497,7 @@ namespace TempOctopus
         {
             roundMalus.Clear();
             var perTarget = new int[4];
-            var rng = new System.Random(4242 + round);
+            var rng = new System.Random(gameSeed + 4242 + round);
             foreach (var pm in pending)
             {
                 var card = MalusCards.Get(pm.type);
@@ -466,6 +508,7 @@ namespace TempOctopus
                 roundMalus.Add(new ActiveMalus { from = pm.from, to = pm.to, type = pm.type, start = start, end = start + card.Duration, swapA = a, swapB = b });
             }
             pending.Clear();
+            AddOctopusMalus();   // niveau 5 : la pieuvre attaque elle-même le joueur en tête
         }
 
         ActiveMalus ActiveAt(int p, MalusType t, float time)
@@ -493,12 +536,8 @@ namespace TempOctopus
             {
                 int p = v.index;
 
-                // Encre noire : fondu d'entrée / de sortie du nuage
-                var ink = ActiveAt(p, MalusType.EncreNoire, songTime);
-                float a = 0f;
-                if (ink != null) a = Mathf.Clamp01(Mathf.Min(songTime - ink.start, ink.end - songTime) / 0.4f);
-                if (v.ink.gameObject.activeSelf != a > 0f) v.ink.gameObject.SetActive(a > 0f);
-                if (a > 0f) v.ink.material.color = new Color(1f, 1f, 1f, a);
+                // Encre noire, méduse, courant marin : animations (GameDirector.Refonte.cs)
+                UpdateMalusFx(v);
 
                 // Méduse électrique : chaque boule affiche le bouton qui la frappe ; les deux échangées sont dorées
                 // (les numéros ne s'affichent que pendant ce malus)
@@ -518,8 +557,8 @@ namespace TempOctopus
                 foreach (var m in roundMalus)
                     if (m.to == p && songTime >= m.start && songTime <= m.end) { shown = m; break; }
                 if (v.badge.gameObject.activeSelf != (shown != null)) v.badge.gameObject.SetActive(shown != null);
-                if (shown != null && v.badge.material.mainTexture != CardTexture(shown.type))
-                    v.badge.material.mainTexture = CardTexture(shown.type);
+                if (shown != null && v.badge.material.mainTexture != CardTextureReceive(shown.type))
+                    v.badge.material.mainTexture = CardTextureReceive(shown.type);
             }
         }
 
@@ -530,6 +569,7 @@ namespace TempOctopus
             {
                 v.ink.gameObject.SetActive(false);
                 v.badge.gameObject.SetActive(false);
+                HideMalusFx(v);
                 for (int l = 0; l < 3; l++) { v.laneNum[l].text = (l + 1).ToString(); v.laneNum[l].gameObject.SetActive(false); }
             }
         }

@@ -83,19 +83,34 @@ namespace TempOctopus
         /// </summary>
         public static string CharacterName(PlayerSide s) => s switch
         {
-            PlayerSide.Bottom => "POISSON-CLOWN",
-            PlayerSide.Left => "TORTUE",
-            PlayerSide.Right => "DAUPHIN",
-            _ => "HIPPOCAMPE",
+            // personnages de la maquette Figma « final » : dauphin en haut, tortue à droite, hippocampe à gauche, crabe en bas
+            PlayerSide.Bottom => "CRABE",
+            PlayerSide.Left => "HIPPOCAMPE",
+            PlayerSide.Right => "TORTUE",
+            _ => "DAUPHIN",
         };
 
-        /// <summary>Image du personnage dans Resources (sans extension).</summary>
-        public static string CharacterImage(PlayerSide s) => s switch
+        static string CharacterKey(PlayerSide s) => s switch
         {
-            PlayerSide.Bottom => "Personnages/poisson-clown",
-            PlayerSide.Left => "Personnages/tortue",
-            PlayerSide.Right => "Personnages/dauphin",
-            _ => "Personnages/hippocampe",
+            PlayerSide.Bottom => "crabe",
+            PlayerSide.Left => "hippocampe",
+            PlayerSide.Right => "tortue",
+            _ => "dauphin",
+        };
+
+        /// <summary>Icône blanche du personnage (maquette Figma), dans Resources (sans extension).</summary>
+        public static string CharacterImage(PlayerSide s) => "Refonte/icone-" + CharacterKey(s);
+
+        /// <summary>Coquillage coloré du panneau de score (maquette Figma).</summary>
+        public static string ShellImage(PlayerSide s) => "Refonte/coquille-" + CharacterKey(s);
+
+        /// <summary>Bulle de la maquette Figma pour chaque place (Resources/Refonte/bulle-xxx et cible-xxx).</summary>
+        public static string BubbleKey(PlayerSide s) => s switch
+        {
+            PlayerSide.Bottom => "rose",
+            PlayerSide.Left => "violet",
+            PlayerSide.Right => "vert",
+            _ => "bleu",
         };
 
         /// <summary>Nom affiché du joueur (panneau, boutique, révélation, fin de partie) : son personnage.</summary>
@@ -123,12 +138,12 @@ namespace TempOctopus
         public static readonly Color BlueTeamLight = Hex("#9be6f4");
         public static readonly Color Sardine = Hex("#c9d2e3");
 
-        /// <summary>Couleur du halo central par niveau : violet, magenta, orange, orange brûlé, rouge.</summary>
+        /// <summary>Couleur du niveau (pieuvre, halo, coquillage) : violet, orange, bleu, or, rouge (maquette Figma).</summary>
         public static Color LevelGlow(int level) => level switch
         {
-            2 => Hex("#d946ef"),
-            3 => Hex("#f59e0b"),
-            4 => Hex("#f97316"),
+            2 => Hex("#ff8a4c"),
+            3 => Hex("#4aa8ff"),
+            4 => Hex("#f5b930"),
             5 => Hex("#ef4444"),
             _ => Violet
         };
@@ -144,10 +159,11 @@ namespace TempOctopus
         /// <summary>Une couleur par joueur pour ses bulles et ses lignes (Canva : « chaque joueur a des bulles d'une couleur différente »).</summary>
         public static Color PlayerColor(PlayerSide s) => s switch
         {
-            PlayerSide.Top => Lila,
-            PlayerSide.Bottom => Or,
-            PlayerSide.Left => Hex("#4fd8c8"),
-            _ => Hex("#ff8fa3"),
+            // couleurs des coquillages et des bulles de la maquette Figma
+            PlayerSide.Top => Hex("#5fd3e6"),      // dauphin, turquoise
+            PlayerSide.Bottom => Hex("#ff8fb0"),   // crabe, rose
+            PlayerSide.Left => Lila,               // hippocampe, lavande
+            _ => Hex("#8fe0a0"),                   // tortue, vert
         };
 
         public static Color TeamColor(Team t) => t == Team.Red ? RedTeam : BlueTeam;
